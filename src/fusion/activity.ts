@@ -40,7 +40,7 @@ export function describeActivity(c: Pick<Command, 'type' | 'payload'>, before?: 
   let category: ActivityCategory = 'unclassified'
   if (type.startsWith('note.')) category = 'notes'
   else if (type.startsWith('room.') || type.startsWith('stayDate.') || type === 'stayGift.update' || ['guest.assignRoom', 'guest.clearRoom', 'guest.setStayNeed', 'guest.clearStayNeed', 'guest.setStayDates'].includes(type)) category = 'stay'
-  else if (['guest.assign', 'guest.unassign', 'guest.swapSeats'].includes(type)) category = 'seating'
+  else if (['guest.assign', 'guest.unassign', 'guest.swapSeats', 'table.insertSeat'].includes(type)) category = 'seating'
   else if (type.startsWith('table.')) category = 'layout'
   else if (type.startsWith('guest.') || type.startsWith('household.') || type === 'group.add') category = 'guests'
   else if (type === 'project.update') {

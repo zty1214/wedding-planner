@@ -1,3 +1,4 @@
+import FusionDialog from './FusionDialog'
 import { usePendingInputGuard } from './PendingInputGuard'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { RepositoryContext } from './RepositoryContext'
@@ -10,12 +11,12 @@ import { formatNight } from '../utils/date'
 import type { Guest, Room } from '../types'
 
 /** Selected guests and their initial nights are one private form and one frozen command. */
-export default function FusionRoomArrangement({ room, guests, dates, onClose }: {
-  room: Room; guests: Guest[]; dates: string[]; onClose(): void
+export default function FusionRoomArrangement({ room, guests, dates, initialDate, onClose }: {
+  room: Room; guests: Guest[]; dates: string[]; initialDate?: string; onClose(message?: string): void
 }) {
   const repo = useContext(RepositoryContext)!
   const initial = useRef(repo.getSnapshot().snapshot!)
-  const [form, setForm] = useState({ guestIds: [] as string[], dates: [] as string[] })
+  const [form, setForm] = useState(() => ({ guestIds: [] as string[], dates: initialDate && dates.includes(initialDate) ? [initialDate] : [] }))
   const [query, setQuery] = useState('')
   const [recovered, setRecovered] = useState(false)
   const [ready, setReady] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState('正在读取本机草稿…')
@@ -65,7 +66,7 @@ export default function FusionRoomArrangement({ room, guests, dates, onClose }: 
     if (submitting.current) return
     await queue.current
     if (dirty.current) { setMessage('选择未落盘，暂不能关闭。请先重试本机保存。'); return }
-    onClose()
+    onClose(active.current ? '本次选择已存为本机草稿。' : undefined)
   }
   async function submit(moveNights = false) {
     const reconciling = !!active.current?.handoff
@@ -88,7 +89,8 @@ export default function FusionRoomArrangement({ room, guests, dates, onClose }: 
       }
       // Offline or unknown results keep the frozen private form until explicitly reconciled.
       if (state.status === 'synced' && state.pending === 0) await vault.current!.remove(handed)
-      active.current = null; onClose()
+      active.current = null
+      onClose(state.status === 'synced' ? '房间安排已同步。' : '房间安排已存本机，待同步。')
     } catch { setMessage('未完成保存，选择与原请求仍在本机。可能有成员或房间被修改，请核对后重新编辑。') }
     finally { submitting.current = false; if (mounted.current) setBusy(false) }
   }
@@ -103,12 +105,12 @@ export default function FusionRoomArrangement({ room, guests, dates, onClose }: 
     } catch { setMessage('草稿无法载入，请到本机草稿导出原内容。') }
   }
   const needle = query.trim().toLowerCase()
-  const matches = guests.filter(g => (!room.reservedGuestIds || room.reservedGuestIds.includes(g.id)) && `${g.name}\n${g.group}\n${g.phone ?? ''}`.toLowerCase().includes(needle))
+  const matches = guests.filter(g => (!room.reservedGuestIds || room.reservedGuestIds.includes(g.id)) && `${g.name}\n${g.household?.name ?? ''}\n${g.group}\n${g.phone ?? ''}`.toLowerCase().includes(needle))
   const frozen = !!active.current?.handoff
   const movingNights = !recovered && !frozen && dateConflicts.length > 0
   const displayedDates = [...new Set([...dates, ...form.dates])].sort()
   const removedDates = form.dates.filter(date => !dates.includes(date))
-  return <section className="planner-room-arrangement">
+  return <FusionDialog label="房间住宿安排" onClose={() => void close()}><section className="planner-room-arrangement">
     <div className="planner-room-arrangement-heading flex items-center justify-between gap-2"><div className="min-w-0"><h2>添加到「{room.label}」</h2><span className="text-xs text-gray-500">已选 {count}/{ROOM_CAPACITY[room.type]}</span></div><button disabled={busy} onClick={() => void close()}>关闭</button></div>
     {recovered && !frozen && <button disabled={busy} onClick={() => {
       const snapshot = repo.getSnapshot().snapshot
@@ -121,7 +123,7 @@ export default function FusionRoomArrangement({ room, guests, dates, onClose }: 
       <div className="planner-room-arrangement-dates flex flex-wrap gap-2">{displayedDates.map(date => <label key={date} title={date} data-selected={form.dates.includes(date)}><input type="checkbox" aria-label={date} checked={form.dates.includes(date)} onChange={() => change({ ...form, dates: form.dates.includes(date) ? form.dates.filter(d => d !== date) : [...form.dates, date].sort() })} /> {formatNight(date)}<small>{date.slice(0, 4)}年</small>{!dates.includes(date) && <small>（已从项目日期移除）</small>}</label>)}</div>
       {removedDates.length > 0 && <p>原选择包含已移除日期：{removedDates.join('、')}。原请求仍保留；重新编辑时请取消这些日期或选择现有日期。</p>}
       {!dates.length && <p>尚未设置项目日期，可先保留晚次待定；关闭后在住宿页添加日期。</p>}
-      <div className="planner-room-arrangement-search"><input ref={search} type="search" aria-label="搜索住宿宾客" placeholder="搜索姓名 / 分组 / 电话" value={query} onChange={e => setQuery(e.target.value)} className="w-full" /></div>
+      <div className="planner-room-arrangement-search"><input ref={search} type="search" aria-label="搜索住宿宾客" placeholder="搜索姓名 / 户名 / 分组 / 电话" value={query} onChange={e => setQuery(e.target.value)} className="w-full" /></div>
       <div className="planner-room-arrangement-guests">{matches.map(g => {
         const assigned = !!stayInRoom(g, room.id), selected = form.guestIds.includes(g.id)
         return <label key={g.id} className="planner-room-guest-row flex gap-2 items-center py-2 border-b">
@@ -140,5 +142,5 @@ export default function FusionRoomArrangement({ room, guests, dates, onClose }: 
     {saved.length > 0 && <details><summary>恢复房间安排草稿（{saved.length}）</summary>{saved.map(d => <button key={d.id} disabled={busy} onClick={() => void recover(d)}>{new Date(d.updatedAt).toLocaleString('zh-CN')}</button>)}</details>}
     <button className="planner-room-arrangement-confirm" disabled={!ready || busy || (!count && !frozen)}
       onClick={() => void submit(movingNights)}>{frozen ? '核对原提交' : movingNights ? '移入所选晚次' : '确认整批安排'}</button>
-  </section>
+  </section></FusionDialog>
 }

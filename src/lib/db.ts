@@ -6,15 +6,19 @@ import type { Guest, Room } from '../types'
 // 未配置 Supabase 时静默跳过（纯本地模式）。
 
 export function syncUpsertGuest(g: Guest, projectId: string) {
-  if (!isSupabaseConfigured || !supabase || !projectId) return
+  syncUpsertGuests([g], projectId)
+}
+
+export function syncUpsertGuests(guests: Guest[], projectId: string) {
+  if (!guests.length || !isSupabaseConfigured || !supabase || !projectId) return
   supabase
     .from('guests')
-    .upsert({
+    .upsert(guests.map(g => ({
       id: g.id, project_id: projectId, name: g.name, group_name: g.group,
       phone: g.phone || null, notes: g.notes || null,
       table_id: g.tableId, seat_index: g.seatIndex, room_id: g.roomId ?? null,
       stay_dates: g.stayDates || [], status: g.status,
-    })
+    })))
     .then((r) => { if (r.error) console.error('[guest upsert]', r.error) })
 }
 

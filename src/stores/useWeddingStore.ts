@@ -1,10 +1,11 @@
+import { insertedSeats, resizedSeats } from '../fusion/seatOrder'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { v4 as uuid } from 'uuid'
 import type { Guest, Room } from '../types'
 import { DEFAULT_GUEST_GROUPS } from '../types'
 import { normalizeDates } from '../utils/date'
-import { syncUpsertGuest, syncDeleteGuest, syncUpsertRoom, syncDeleteRoom } from '../lib/db'
+import { syncUpsertGuests, syncUpsertGuest, syncDeleteGuest, syncUpsertRoom, syncDeleteRoom } from '../lib/db'
 
 import type { WeddingState } from '../types/weddingState'
 
@@ -57,6 +58,43 @@ export const useWeddingStore = create<WeddingState>()(
         }))
         const g = get().guests.find((x) => x.id === guestId)
         if (g) syncUpsertGuest(g, get().projectId)
+      },
+
+      swapGuestSeats: (firstId, secondId) => {
+        const { guests, projectId } = get()
+        const first = guests.find(g => g.id === firstId), second = guests.find(g => g.id === secondId)
+        if (!first?.tableId || !second?.tableId || first === second) return
+        const changed = [
+          { ...first, tableId: second.tableId, seatIndex: second.seatIndex },
+          { ...second, tableId: first.tableId, seatIndex: first.seatIndex },
+        ]
+        set({ guests: guests.map(g => changed.find(next => next.id === g.id) ?? g) })
+        syncUpsertGuests(changed, projectId)
+      },
+
+      insertSeat: (tableId, guestId, destination) => {
+        const { guests, tables, projectId } = get()
+        const occupants = guests.filter(g => g.tableId === tableId)
+        const source = occupants.find(g => g.id === guestId)?.seatIndex
+        const table = tables.find(t => t.id === tableId)
+        if (source == null || !table || destination < 0 || destination >= table.seats) return
+        const changes = insertedSeats(occupants, source, destination)
+        const next = guests.map(g => changes.has(g.id) ? { ...g, seatIndex: changes.get(g.id)! } : g)
+        set({ guests: next })
+        syncUpsertGuests(next.filter(g => changes.has(g.id)), projectId)
+      },
+
+      resizeTable: (id, seats) => {
+        const { tables, guests, projectId } = get()
+        const changes = resizedSeats(guests.filter(g => g.tableId === id), seats)
+        const next = guests.map(g => {
+          if (!changes.has(g.id)) return g
+          const seatIndex = changes.get(g.id) ?? null
+          if (seatIndex !== null) return { ...g, seatIndex }
+          return { ...g, tableId: null, seatIndex, status: g.status === 'confirmed' ? 'confirmed' as const : 'unassigned' as const }
+        })
+        set({ tables: tables.map(t => t.id === id ? { ...t, seats } : t), guests: next })
+        syncUpsertGuests(next.filter(g => changes.has(g.id)), projectId)
       },
 
       // 住宿分配与座位/出席状态相互独立。分配到房间不自动选晚次（由用户手动点选），移出时清空。

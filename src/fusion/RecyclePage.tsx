@@ -15,8 +15,9 @@ function describe(record: RecycleRecord) {
     const before = c.before
     if (!before || typeof before !== 'object' || Array.isArray(before)) return c.id
     if (c.section === 'config') { const after = c.after; return Array.isArray(before.stayDates) && after && typeof after === 'object' && !Array.isArray(after) && Array.isArray(after.stayDates) ? before.stayDates.filter(date => !(after.stayDates as unknown[]).includes(date)).join('、') : '住宿晚次' }
+    if (record.type === 'guest.delete' && c.after !== null) return ''
     return String(before.name ?? before.title ?? before.label ?? c.id)
-  }).join('、')
+  }).filter(Boolean).join('、')
 }
 function details(record: RecycleRecord, core: Core) {
   const name = (section: 'tables' | 'rooms', id: unknown) => {
@@ -30,6 +31,9 @@ function details(record: RecycleRecord, core: Core) {
     if (c.section === 'config') return `恢复删除前的住宿晚次列表：${Array.isArray(b.stayDates) ? b.stayDates.join('、') : ''}`
     if (c.section === 'notes') return `笔记“${b.title || '无标题'}”（${b.category}）：${b.content}`
     if (c.section === 'guests') {
+      if (record.type === 'guest.delete' && c.after && typeof c.after === 'object' && !Array.isArray(c.after)) {
+        return `成员“${c.after.name}”将恢复原名“${b.name}”。`
+      }
       const stays = guestStays(b as CoreGuest).map(stay => `${name('rooms', stay.roomId)}（${stay.dates.join('、') || '晚次待定'}）`).join('、')
       return `${b.name} · 桌位 ${name('tables', b.tableId)}${typeof b.seatIndex === 'number' ? `，第 ${b.seatIndex + 1} 座` : ''} · 住宿 ${stays || '未安排'}。${b.phone ? `电话 ${b.phone}。` : ''}${b.notes ? `备注 ${b.notes}` : ''}`
     }

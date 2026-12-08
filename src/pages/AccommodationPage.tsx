@@ -10,7 +10,7 @@ import { useWeddingStore, useFusionMode } from '../fusion/PageContext'
 import { FUSION_ROOM_TYPES, ROOM_CAPACITY, type Guest, type Room } from '../types'
 import { exportRoomsToExcel } from '../utils/exportRooms'
 import { formatNight } from '../utils/date'
-import { stayInRoom } from '../fusion/guestStays'
+import { guestStays, stayInRoom } from '../fusion/guestStays'
 import { accommodationBilling, accommodationNight, accommodationTodos, roomOccupancy } from '../utils/accommodation'
 import DatePicker from '../components/DatePicker'
 
@@ -35,6 +35,7 @@ export default function AccommodationPage() {
 
   const [selectedDate, setDateFilter] = useState<string>(ALL)
   const [typeFilter, setTypeFilter] = useState<string>(ALL)
+  const [roomSearch, setRoomSearch] = useState('')
   const [roomSort, setRoomSort] = useState('type')
   const sortKey = fusion ? `planner-room-sort:${fusion.projectId}` : ''
   useEffect(() => {
@@ -54,7 +55,7 @@ export default function AccommodationPage() {
   async function createRoom(type: Room['type']) {
     if (creatingRoom) return
     setCreatingRoom(true)
-    try { const id = await addRoom(type); if (typeof id === 'string') { setPickerRoomId(id); setTypeFilter(ALL); setRoomMessage('新房已保存在本机，取消安排后可在全部日期查看。') } else if (fusion) setRoomMessage('未能创建房间，请核对顶部状态与本机草稿后重试。') } finally { setCreatingRoom(false) }
+    try { const id = await addRoom(type); if (typeof id === 'string') { setPickerRoomId(id); setRoomSearch(''); setTypeFilter(ALL); setRoomMessage('新房已保存在本机，取消安排后可在全部日期查看。') } else if (fusion) setRoomMessage('未能创建房间，请核对顶部状态与本机草稿后重试。') } finally { setCreatingRoom(false) }
   }
 
   const dateFilter = stayDates.includes(selectedDate) ? selectedDate : ALL
@@ -67,7 +68,20 @@ export default function AccommodationPage() {
     return all.filter(g => stayInRoom(g, room.id)?.dates.includes(dateFilter))
   }
 
-  const visibleRooms = rooms.filter((r) => (typeFilter === ALL || r.type === typeFilter) && (!fusion || dateFilter === ALL || r.stayDates?.includes(dateFilter)))
+  const roomNeedle = roomSearch.trim().toLocaleLowerCase()
+  const matchingStays = new Set<string>()
+  if (roomNeedle) {
+    for (const guest of guests) {
+      if (![guest.name, guest.household?.name].some(name => name?.toLocaleLowerCase().includes(roomNeedle))) continue
+      for (const stay of guestStays(guest)) {
+        if (dateFilter === ALL || stay.dates.includes(dateFilter)) matchingStays.add(stay.roomId)
+      }
+    }
+  }
+  const visibleRooms = rooms.filter(room =>
+    (typeFilter === ALL || room.type === typeFilter)
+    && (!fusion || dateFilter === ALL || room.stayDates?.includes(dateFilter))
+    && (!roomNeedle || room.label.toLocaleLowerCase().includes(roomNeedle) || matchingStays.has(room.id)))
   if (fusion && roomSort !== 'original') visibleRooms.sort((a, b) => {
     const type = roomSort === 'type' ? FUSION_ROOM_TYPES.indexOf(a.type) - FUSION_ROOM_TYPES.indexOf(b.type) : 0
     return type || a.label.localeCompare(b.label, 'zh-CN', { numeric: true })
@@ -238,6 +252,8 @@ export default function AccommodationPage() {
         </div>
 
         {fusion && <div className="planner-room-sort flex items-center gap-2 mb-3 text-sm">
+          <input type="search" aria-label="查找房间" placeholder="搜房号、入住人或户名" value={roomSearch}
+            onChange={event => setRoomSearch(event.target.value)} className="min-w-0 flex-1 rounded border px-2 py-1.5" />
           <label htmlFor="planner-room-sort">房间排序</label>
           <select id="planner-room-sort" value={roomSort} onChange={e => changeRoomSort(e.target.value)}><option value="type">房型分组</option><option value="number">房号</option><option value="original">原始顺序</option></select>
           <span className="text-xs text-gray-500">{roomSort === 'original' ? '保留导入或添加顺序' : '房号按数字自然升序'} · 仅本机</span>
@@ -248,7 +264,7 @@ export default function AccommodationPage() {
           <div className="bg-white rounded-xl border border-gray-100 py-16 text-center">
             <BedDouble className="w-10 h-10 text-gray-200 mx-auto mb-3" />
             <p className="text-gray-400 text-sm">
-              {rooms.length === 0 ? (fusion ? <><span className="md:hidden">还没有房间，点击「添加房间」开始安排住宿</span><span className="hidden md:inline">还没有房间，点击右上角「添加大床房 / 添加标间」开始安排住宿</span></> : '还没有房间，点击右上角「添加大床房 / 添加标间」开始安排住宿') : '当前筛选条件下没有房间'}
+              {rooms.length === 0 ? (fusion ? <><span className="md:hidden">还没有房间，点击「添加房间」开始安排住宿</span><span className="hidden md:inline">还没有房间，点击右上角「添加大床房 / 添加标间」开始安排住宿</span></> : '还没有房间，点击右上角「添加大床房 / 添加标间」开始安排住宿') : roomNeedle ? '没有匹配的房间或入住人' : '当前筛选条件下没有房间'}
             </p>
           </div>
         ) : (
@@ -291,7 +307,14 @@ export default function AccommodationPage() {
                         )}
                       </div>
                       {fusion && duplicateLabels.includes(room.label) && <p className="text-xs">标识：{room.id}</p>}
-                      <span className={`text-xs ${roomColors[2]}`}>{room.type}</span>
+                      {fusion ? <select aria-label={`${room.label}的房型`} className={`max-w-full bg-transparent text-xs ${roomColors[2]}`}
+                        value={room.type} onChange={async event => {
+                          const type = event.target.value as Room['type']
+                          if (room.reservedGuestIds?.length && type !== '套房' && !confirm(`将「${room.label}」改为${type}会解除套房预留入住人限制。确认更改？`)) return
+                          if (await updateRoom(room.id, { type }) !== false && typeFilter !== ALL) setTypeFilter(type)
+                        }}>
+                        {FUSION_ROOM_TYPES.map(type => <option key={type}>{type}</option>)}
+                      </select> : <span className={`text-xs ${roomColors[2]}`}>{room.type}</span>}
                     </div>
                     <button
                       onClick={() => { if (confirm(`删除 ${room.label}？入住宾客将被移出房间。`)) removeRoom(room.id) }}
@@ -390,7 +413,9 @@ export default function AccommodationPage() {
           onClose={() => setPickerRoomId(null)}
         />
       )}
-      {fusion && pickerRoomId && rooms.find(room => room.id === pickerRoomId) && <FusionDialog label="房间住宿安排" onClose={() => document.querySelector<HTMLButtonElement>('dialog[open] button')?.click()}><FusionRoomArrangement key={pickerRoomId} room={rooms.find(room => room.id === pickerRoomId)!} guests={guests} dates={stayDates} onClose={() => { setPickerRoomId(null); setRoomMessage('安排请求已保存在本机或选择已保留；同步结果请查看顶部。当前筛选未显示的房间可在全部日期查看。') }} /></FusionDialog>}
+      {fusion && pickerRoomId && rooms.find(room => room.id === pickerRoomId) && <FusionRoomArrangement key={pickerRoomId}
+        room={rooms.find(room => room.id === pickerRoomId)!} guests={guests} dates={stayDates} initialDate={dateFilter === ALL ? undefined : dateFilter}
+        onClose={message => { setPickerRoomId(null); setRoomMessage(message ?? '') }} />}
     </div>
   )
 }
@@ -399,6 +424,7 @@ function Seg({ active, onClick, children }: { active: boolean; onClick: () => vo
   return (
     <button
       onClick={onClick}
+      aria-pressed={active}
       className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-colors ${
         active ? 'bg-[#d4728a] text-white' : 'bg-gray-50 text-gray-500 hover:bg-gray-100'
       }`}
@@ -409,30 +435,28 @@ function Seg({ active, onClick, children }: { active: boolean; onClick: () => vo
 }
 
 function StatCard({ value, label, color, names }: { value: number; label: string; color: string; names?: string[] }) {
-  const hoverable = !!names && names.length > 0
+  const [open, setOpen] = useState(false)
   const fusion = useFusionMode()
   const palette: Record<string, string> = { '#d4728a': '#a44861', '#7c9ec9': '#426791', '#5fae8f': '#36734f', '#d99a4e': '#8b5e16', '#b07cc6': '#77518b', '#9ca3af': '#746870' }
-  const visualColor = fusion ? palette[color] ?? color : color
-  return (
-    <div className={`planner-stat bg-white rounded-xl p-4 flex-1 min-w-[110px] border border-gray-100 relative group ${hoverable ? 'cursor-help' : ''}`}>
-      <div className="text-2xl font-bold" style={{ color: visualColor }}>{value}</div>
-      <div className="text-sm text-gray-500">{label}{hoverable && <span className="ml-1 text-gray-300">ⓘ</span>}</div>
-      {names && (
-        <div className="hidden group-hover:block fixed z-20 left-4 right-4 top-1/2 sm:absolute sm:left-0 sm:right-auto sm:top-full mt-1 sm:w-64 [overflow-wrap:anywhere] max-h-64 overflow-y-auto bg-white rounded-xl border border-gray-100 shadow-lg p-3">
-          <p className="text-xs text-gray-400 mb-1.5">{label}（{names.length} 人）</p>
-          {names.length === 0 ? (
-            <p className="text-xs text-gray-300">暂无</p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {names.map((n, i) => (
-                <span key={i} className="text-xs px-2 py-0.5 rounded-full bg-[#faf9f7] text-gray-600">{n}</span>
-              ))}
-            </div>
-          )}
+  const interactive = !!names?.length
+  const card = 'planner-stat bg-white rounded-xl p-4 flex-1 min-w-[110px] border border-gray-100 text-left'
+  const content = <>
+    <span className="block text-2xl font-bold" style={{ color: fusion ? palette[color] ?? color : color }}>{value}</span>
+    <span className="block text-sm text-gray-500">{label}{interactive && <span className="ml-1" aria-hidden>ⓘ</span>}</span>
+  </>
+  if (!interactive) return <div className={card}>{content}</div>
+  return <>
+    <button type="button" className={card} aria-haspopup="dialog" aria-label={`查看${label}（${value} 人）`} onClick={() => setOpen(true)}>{content}</button>
+    {open && <FusionDialog label={label} onClose={() => setOpen(false)}>
+      <section className="p-4">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h2>{label}（{value} 人）</h2>
+          <button onClick={() => setOpen(false)}>关闭</button>
         </div>
-      )}
-    </div>
-  )
+        <ul className="space-y-1">{names.map((name, i) => <li key={i}>{name}</li>)}</ul>
+      </section>
+    </FusionDialog>}
+  </>
 }
 
 function GuestPicker({

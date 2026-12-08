@@ -7,7 +7,7 @@ type Request = Pick<Command, 'type' | 'payload' | 'expectedRevisions' | 'dataEpo
 
 /** Freeze before dispatch. A retained form can only reconcile this exact request. */
 export async function handoffForm<T extends Draft>(draft: T, repo: ReturnType<typeof projectRepository>,
-  build: () => Request, save: (value: T, expected: number | null) => Promise<T>, bound: (value: T) => void) {
+  build: () => Request, save: (value: T, expected: number | null) => Promise<T>, bound: (value: T) => void, completion: 'cloud' | 'local' = 'cloud') {
   if (draft.projectId !== repo.projectId) throw Error('FORM_SCOPE_MISMATCH')
   const command = () => ({ ...build(), projectId: repo.projectId, operationId: draft.id, commandVersion: 1 as const })
   let frozen = draft
@@ -22,6 +22,7 @@ export async function handoffForm<T extends Draft>(draft: T, repo: ReturnType<ty
     bound(frozen)
   }
   const c = frozen.handoff!
-  if (!await repo.dispatch(c.type, c.payload, c.expectedRevisions, c.dataEpoch, c.operationId)) return null
+  const send = completion === 'local' ? repo.dispatchLocal : repo.dispatch
+  if (!await send(c.type, c.payload, c.expectedRevisions, c.dataEpoch, c.operationId)) return null
   return frozen
 }

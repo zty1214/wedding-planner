@@ -1,7 +1,8 @@
 import { DEFAULT_MAIN_STAGE, MAIN_STAGE_WIDTH } from '../../utils/stageGeometry'
 import { RepositoryContext } from '../../fusion/RepositoryContext'
-import { useCallback, useLayoutEffect, useRef, useContext, useState } from 'react'
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, useContext, useState } from 'react'
 import { Stage, Layer, Circle, Text, Group, Rect } from 'react-konva'
+import type { KonvaEventObject, Node } from 'konva/lib/Node'
 import { ZoomIn, ZoomOut, Locate } from 'lucide-react'
 import { useWeddingStore } from '../../fusion/PageContext'
 import { seatNameLayout } from '../../utils/seatName'
@@ -36,6 +37,32 @@ interface Viewport {
   height: number
 }
 
+type Point = { x: number; y: number }
+type SeatTarget = { tableId: string; index: number; center: Point }
+type SeatDrag = { guest: Guest; point: Point; target: SeatTarget | null }
+type SeatEvent = KonvaEventObject<MouseEvent | TouchEvent | PointerEvent>
+
+const getRadius = (seats: number) => TABLE_PRESETS.find(p => p.seats === seats)?.radius ?? 60
+function seatPosition(index: number, seats: number, radius: number) {
+  const angle = 2 * Math.PI * index / seats - Math.PI / 2
+  return { x: Math.cos(angle) * (radius + 24), y: Math.sin(angle) * (radius + 24) }
+}
+
+function seatAt(point: Point, tables: Table[]): SeatTarget | null {
+  for (let t = tables.length - 1; t >= 0; t--) {
+    const table = tables[t], radius = getRadius(table.seats)
+    const distance = Math.hypot(point.x - table.x, point.y - table.y)
+    if (distance <= radius) return null
+    if (Math.abs(distance - radius - 24) > 17) continue
+    for (let i = 0; i < table.seats; i++) {
+      const offset = seatPosition(i, table.seats, radius)
+      const center = { x: table.x + offset.x, y: table.y + offset.y }
+      if (Math.hypot(point.x - center.x, point.y - center.y) <= 17) return { tableId: table.id, index: i, center }
+    }
+  }
+  return null
+}
+
 interface Props {
   fixedData?: { tables: Table[]; guests: Guest[]; mainStagePos: { x: number; y: number } | null }
   selectedTableId: string | null
@@ -48,6 +75,8 @@ interface Props {
 export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef, viewport, onViewportChange, fixedData }: Props) {
   const live = useWeddingStore()
   const repo = useContext(RepositoryContext)
+  const draggedGuest = useRef<Guest | null>(null)
+  const preview = useRef<((drag: SeatDrag | null) => void) | null>(null)
   const [dragError, setDragError] = useState('')
   const currentLive = useRef(live)
   useLayoutEffect(() => { currentLive.current = live }, [live])
@@ -73,8 +102,32 @@ export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef
   const getTableGuests = (tableId: string) =>
     guests.filter((g) => g.tableId === tableId).sort((a, b) => (a.seatIndex ?? 0) - (b.seatIndex ?? 0))
 
-  const getRadius = (seats: number) =>
-    TABLE_PRESETS.find((p) => p.seats === seats)?.radius ?? 60
+  function dragSeat(e: SeatEvent, end: boolean) {
+    e.cancelBubble = true
+    const guest = draggedGuest.current
+    if (end) {
+      preview.current?.(null)
+      draggedGuest.current = null
+    }
+    if (!guest || !e.evt || e.evt.type.includes('cancel')) return
+    const stage = e.target.getStage()
+    const point = stage?.getRelativePointerPosition()
+    const pointer = 'changedTouches' in e.evt ? e.evt.changedTouches[0] : e.evt
+    const element = pointer && document.elementFromPoint(pointer.clientX, pointer.clientY)
+    const target = point && element && stage?.container().contains(element) ? seatAt(point, tables) : null
+    if (!end) {
+      if (point) preview.current?.({ point, target, guest })
+      return
+    }
+
+    if (!target || (target.tableId === guest.tableId && target.index === guest.seatIndex)) return
+    if (!guests.some(g => g.id === guest.id && g.tableId === guest.tableId && g.seatIndex === guest.seatIndex)) return
+    const other = guests.find(g => g.tableId === target.tableId && g.seatIndex === target.index)
+    const saved = other ? live.swapGuestSeats(guest.id, other.id) : live.assignGuestToTable(guest.id, target.tableId, target.index)
+    void Promise.resolve(saved).then(ok => {
+      if (ok === false) setDragError('换座未能保存，请检查顶部同步状态后重试。')
+    })
+  }
 
   const stageWidth = MAIN_STAGE_WIDTH
   // 舞台使用稳定的世界坐标，不随选桌或视口宽度变化
@@ -240,6 +293,8 @@ export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef
               guests={getTableGuests(table.id)}
               radius={getRadius(table.seats)}
               onSelect={() => onSelectTable(table.id)}
+              onSeatDrag={dragSeat}
+              onSeatDragStart={guest => { draggedGuest.current = guest; setDragError('') }}
               onDragEnd={async (x, y, node) => {
                 setDragError('')
                 if (await updateTable(table.id, { x, y }) === false) {
@@ -250,8 +305,8 @@ export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef
               }}
             />
           ))}
-
         </Layer>
+        {!fixed && <SeatDragPreview ref={preview} />}
         {/* Decoration is anchored in screen space, independent of world pan/zoom. */}
         <Layer listening={false} x={-posX / stageScale} y={-posY / stageScale} scaleX={1 / stageScale} scaleY={1 / stageScale}>
           {/* Bottom watermark */}
@@ -316,22 +371,43 @@ export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef
   )
 }
 
+// Only the overlay changes during a seat drag. The source seat stays in its table.
+function keepSeatPosition(this: Node) { return this.getAbsolutePosition() }
+
+function SeatDragPreview({ ref }: { ref: React.Ref<(drag: SeatDrag | null) => void> }) {
+  const [drag, setDrag] = useState<SeatDrag | null>(null)
+  useImperativeHandle(ref, () => setDrag, [])
+  return <Layer listening={false}>
+    {drag && <>
+      {drag.target && <Circle {...drag.target.center} radius={20} stroke={COLORS.primary} strokeWidth={3} />}
+      <Group {...drag.point} opacity={0.85}>
+        <Circle radius={16} fill={COLORS.primary} stroke="white" strokeWidth={2} />
+        <Text {...seatNameLayout(drag.guest.name)} fill="white" align="center" verticalAlign="middle"
+          x={-16} y={-16} width={32} height={32} />
+      </Group>
+    </>}
+  </Layer>
+}
+
 function TableNode({
   table,
   isSelected,
   guests,
   radius,
   onSelect,
+  onSeatDrag,
+  onSeatDragStart,
   onDragEnd,
 }: {
   table: Table
   isSelected: boolean
   guests: Guest[]
   radius: number
+  onSeatDrag: (e: SeatEvent, end: boolean) => void
+  onSeatDragStart: (guest: Guest) => void
   onSelect: () => void
   onDragEnd: (x: number, y: number, node: any) => void | Promise<void>
 }) {
-  const seatRadius = radius + 24
   const seats = table.seats
 
   return (
@@ -341,11 +417,11 @@ function TableNode({
       draggable
       onClick={onSelect}
       onTap={onSelect}
-      onDragEnd={(e) => onDragEnd(e.target.x(), e.target.y(), e.target)}
+      onDragEnd={e => { if (e.target === e.currentTarget) onDragEnd(e.target.x(), e.target.y(), e.target) }}
     >
       {/* Selection ring */}
       {isSelected && (
-        <Circle radius={radius + 42} stroke={COLORS.primary} strokeWidth={1.5} dash={[6, 4]} opacity={0.5} />
+        <Circle listening={false} radius={radius + 42} stroke={COLORS.primary} strokeWidth={1.5} dash={[6, 4]} opacity={0.5} />
       )}
 
       {/* Table circle */}
@@ -386,9 +462,7 @@ function TableNode({
 
       {/* Seats */}
       {Array.from({ length: seats }).map((_, i) => {
-        const angle = (2 * Math.PI * i) / seats - Math.PI / 2
-        const sx = Math.cos(angle) * seatRadius
-        const sy = Math.sin(angle) * seatRadius
+        const position = seatPosition(i, seats, radius)
         const guest = guests.find((g) => g.seatIndex === i)
         const isConfirmed = guest?.status === 'confirmed'
         const isAssigned = guest?.status === 'assigned'
@@ -399,7 +473,12 @@ function TableNode({
         const name = guest ? seatNameLayout(guest.name) : { text: '空', fontSize: 10 }
 
         return (
-          <Group key={i} x={sx} y={sy}>
+          <Group key={i} {...position} draggable={!!guest} dragBoundFunc={keepSeatPosition}
+            onMouseDown={e => { if (!guest) e.cancelBubble = true }}
+            onTouchStart={e => { if (!guest) e.cancelBubble = true }}
+            onDragStart={e => { e.cancelBubble = true; if (guest) onSeatDragStart(guest) }}
+            onDragMove={e => onSeatDrag(e, false)}
+            onDragEnd={e => onSeatDrag(e, true)}>
             <Circle
               radius={16}
               fill={fillColor}

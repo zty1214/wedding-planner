@@ -1,12 +1,12 @@
 import { roomViews } from './roomNights.ts'
 import { buildGuestWorkbook } from '../utils/exportGuests.ts'
 import { buildRoomWorkbook } from '../utils/exportRooms.ts'
-import type { Guest } from '../types/index.ts'
+import { guestViews } from './households.ts'
 import type { ExportSnapshot } from './repository.ts'
 
 export function buildExportWorkbook(value: ExportSnapshot, kind: 'guests' | 'rooms') {
   const { snapshot, source, projectId, capturedAt } = value, core = snapshot.data
-  const guests: Guest[] = core.guestOrder.map(id => ({ ...core.guests[id], status: core.guests[id].attendance === 'confirmed' ? 'confirmed' : core.guests[id].tableId ? 'assigned' : 'unassigned' }))
+  const guests = guestViews(core)
   const workbook = kind === 'guests'
     ? buildGuestWorkbook(guests, core.tableOrder.map(id => core.tables[id]), true)
     : buildRoomWorkbook(roomViews(core), guests, core.config.stayDates, true, core.config.twinGiftDate)

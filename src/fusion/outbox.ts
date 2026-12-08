@@ -1,5 +1,5 @@
 import { assertCommand, canonicalJson, commandDigest, CommandError } from './protocol.ts'
-import type { Command, Receipt } from './protocol.ts'
+import type { Command, Receipt, ErrorCode } from './protocol.ts'
 export type PendingStatus = 'prepared' | 'result_unknown' | 'conflict' | 'forbidden' | 'failed'
 export interface Pending { command: Command; status: PendingStatus; sequence?: number }
 export interface DraftArchive { id: string; projectId: string; savedAt: string; drafts: Pending[] }
@@ -24,7 +24,7 @@ export interface CommandTransport {
   queryReceipt(command: Command): Promise<Receipt | null>
   execute(command: Command): Promise<Receipt>
 }
-export type SendResult = { status: 'synced'; receipt: Receipt } | { status: PendingStatus }
+export type SendResult = { status: 'synced'; receipt: Receipt } | { status: PendingStatus; reason?: ErrorCode }
 
 /** UI owns reopen confirmation and project queue ordering; this module never auto-resumes. */
 export function durableOutbox(storage: OutboxStorage, transport: CommandTransport) {
@@ -66,7 +66,7 @@ export function durableOutbox(storage: OutboxStorage, transport: CommandTranspor
             : error.code === 'CONFLICT' || error.code === 'PROJECT_REPLACED' || error.code === 'SEAT_OCCUPIED' ? 'conflict' : 'failed'
           : 'result_unknown'
         await storage.setStatus(projectId, epoch, operationId, status)
-        return { status }
+        return { status, reason: error instanceof CommandError ? error.code : undefined }
       }
       // Failed cleanup propagates as local persistence failure. Reopening queries the same receipt.
       await storage.remove(projectId, epoch, operationId)

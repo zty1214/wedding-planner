@@ -2,7 +2,7 @@ import { canonicalJson, CommandError } from './protocol.ts'
 import type { Command } from './protocol.ts'
 import type { Core } from './core.ts'
 import { guestStays, stayInRoom, writeGuestStays } from './guestStays.ts'
-import { checkedHouseholdMembers } from './households.ts'
+import { checkedHouseholdMembers, renumberAfterRemoval } from './households.ts'
 import type { CoreChange } from './recycle.ts'
 
 function expected(c: Command, key: string, revision: number) {
@@ -15,7 +15,9 @@ export function removeCore(core: Core, c: Command): CoreChange[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || typeof payload[key] !== 'string') throw new CommandError('INVALID_INPUT')
   const roomId = c.type === 'guest.clearRoom' ? payload.roomId : undefined
   const entireHousehold = c.type === 'guest.clearStayNeed' && payload.scope === 'household'
-  if (Object.keys(payload).length !== (roomId !== undefined || entireHousehold ? 2 : 1)
+  const householdId = c.type === 'guest.delete' ? payload.householdId : undefined
+  if (Object.keys(payload).length !== (roomId !== undefined || entireHousehold || householdId !== undefined ? 2 : 1)
+    || (householdId !== undefined && typeof householdId !== 'string')
     || (roomId !== undefined && typeof roomId !== 'string')) throw new CommandError('INVALID_INPUT')
   const id = payload[key] as string
   const changes: CoreChange[] = []
@@ -52,7 +54,9 @@ export function removeCore(core: Core, c: Command): CoreChange[] {
     expected(c, `${section.slice(0, -1)}:${id}`, entity.revision)
     const affected = Object.values(core.guests).filter(g => section === 'tables' ? g.tableId === id : section === 'rooms' ? !!stayInRoom(g, id) : false)
     const expectedGuests = Object.keys(c.expectedRevisions).filter(key => key.startsWith('guest:')).sort()
-    const actualGuests = (section === 'guests' ? [id] : affected.map(g => g.id)).map(id => `guest:${id}`).sort()
+    const members = typeof householdId === 'string' ? checkedHouseholdMembers(core, householdId, c.expectedRevisions) : null
+    if (members && core.guests[id].household?.id !== householdId) throw new CommandError('CONFLICT')
+    const actualGuests = (members ? members.map(g => g.id) : section === 'guests' ? [id] : affected.map(g => g.id)).map(id => `guest:${id}`).sort()
     if (canonicalJson(actualGuests) !== canonicalJson(expectedGuests)) throw new CommandError('CONFLICT')
     for (const g of affected) recordGuest(g.id, () => {
       if (section === 'tables') { g.tableId = null; g.seatIndex = null }
@@ -60,6 +64,11 @@ export function removeCore(core: Core, c: Command): CoreChange[] {
     })
     const orderKey = section === 'guests' ? 'guestOrder' : section === 'tables' ? 'tableOrder' : 'roomOrder'
     changes.push({ section, id, before: structuredClone(entity), after: null, position: core[orderKey].indexOf(id) })
+    if (members) {
+      for (const { guest, name } of renumberAfterRemoval(members, core.guests[id])) {
+        recordGuest(guest.id, () => { guest.name = name })
+      }
+    }
     delete entities[id]; core[orderKey] = core[orderKey].filter(value => value !== id)
     core.retiredIds = [...new Set([...(core.retiredIds ?? []), `${section}:${id}`])]
   } else if (entireHousehold) {

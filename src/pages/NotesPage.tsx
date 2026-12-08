@@ -8,6 +8,7 @@ import { Plus, Trash2, ImagePlus, X, StickyNote } from 'lucide-react'
 export default function NotesPage() {
   const fusion = useFusionMode()
   const { notes, addNote, updateNote, removeNote } = useWeddingStore()
+  const [noteSearch, setNoteSearch] = useState('')
   const [activeTab, setActiveTab] = useState<string>(NOTE_CATEGORIES[0])
   const [showEditor, setShowEditor] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -22,7 +23,11 @@ export default function NotesPage() {
   const fileRef = useRef<HTMLInputElement>(null)
 
   const categories = fusion ? [...new Set([...NOTE_CATEGORIES, ...notes.map(note => note.category)])] : NOTE_CATEGORIES
-  const filteredNotes = notes.filter((n) => n.category === activeTab)
+  const selectedCategory = categories.includes(activeTab) ? activeTab : categories[0]
+  const needle = noteSearch.trim().toLocaleLowerCase()
+  const filteredNotes = notes.filter(n => needle
+    ? [n.title, n.content].some(text => text.toLocaleLowerCase().includes(needle))
+    : n.category === selectedCategory)
 
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
@@ -58,9 +63,10 @@ export default function NotesPage() {
         {categories.map((cat) => (
           <button
             key={cat}
-            onClick={() => setActiveTab(cat)}
+            aria-pressed={!needle && selectedCategory === cat}
+            onClick={() => { setActiveTab(cat); setNoteSearch('') }}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-              activeTab === cat
+              !needle && selectedCategory === cat
                 ? 'bg-[#d4728a] text-white'
                 : 'bg-white text-gray-600 border border-gray-200 hover:border-[#f0c4d0]'
             }`}
@@ -77,8 +83,12 @@ export default function NotesPage() {
         </button>
       </div>
 
+      {fusion && <input type="search" aria-label="搜索全部笔记" placeholder="搜索全部笔记的标题或正文"
+        value={noteSearch} onChange={event => setNoteSearch(event.target.value)}
+        className="w-full mb-3 rounded-lg border px-3 py-2 text-sm" />}
+
       {/* Editor */}
-      {showEditor && fusion && <ResponsiveEditor label={editingId ? '编辑笔记' : '写笔记'} open><FusionNotesEditor key={editingId ?? 'new'} category={activeTab} noteId={editingId} onClose={closeEditor} /></ResponsiveEditor>}
+      {showEditor && fusion && <ResponsiveEditor label={editingId ? '编辑笔记' : '写笔记'} open><FusionNotesEditor key={editingId ?? 'new'} category={selectedCategory} categories={categories} noteId={editingId} onClose={closeEditor} onPublished={category => { setActiveTab(category); setNoteSearch(''); closeEditor() }} /></ResponsiveEditor>}
       {showEditor && !fusion && (
         <div className="bg-white rounded-xl border border-gray-200 p-4 mb-6 shadow-sm">
           <input
@@ -153,9 +163,9 @@ export default function NotesPage() {
           <div className="text-center py-16">
             <StickyNote className="w-12 h-12 text-gray-200 mx-auto mb-3" />
             <p className="text-gray-400 text-sm">
-              还没有关于「{activeTab}」的笔记
+              {needle ? '没有匹配的笔记' : `还没有关于「${selectedCategory}」的笔记`}
             </p>
-            <p className="text-gray-300 text-xs mt-1">点击"写笔记"开始记录</p>
+            {!needle && <p className="text-gray-300 text-xs mt-1">点击“写笔记”开始记录</p>}
           </div>
         )}
         {filteredNotes.map((note) => (
@@ -173,6 +183,7 @@ export default function NotesPage() {
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
+            {needle && <p className="text-xs text-gray-500">{note.category}</p>}
             {note.content && (
               <p className="[overflow-wrap:anywhere] text-sm text-gray-600 whitespace-pre-wrap leading-relaxed">{note.content}</p>
             )}

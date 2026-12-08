@@ -764,3 +764,95 @@ test('local-save notification is not emitted if durable insertion fails', async 
   assert.equal(repo.getSnapshot().snapshot!.data.rooms['failed-room'], undefined)
   repo.stop(); storage.close()
 })
+
+test('seating saves dependent commands locally during cloud execution and final readback', { timeout: 4000 }, async () => {
+  const { transport } = setup(), storage = await openIndexedDbOutbox(new IDBFactory())
+  let releaseWrite!: () => void, releaseRead!: () => void, reading!: () => void
+  const writing = new Promise<void>(resolve => { releaseWrite = resolve })
+  const waitingRead = new Promise<void>(resolve => { releaseRead = resolve })
+  const inRead = new Promise<void>(resolve => { reading = resolve })
+  const sent: string[] = []
+  let reads = 0
+  const repo = projectRepository('a', storage, { ...transport,
+    execute: async c => {
+      sent.push(c.type)
+      if (sent.length === 1) await writing
+      return transport.execute(c)
+    },
+    read: async () => {
+      const snapshot = await transport.read()
+      if (++reads === 2) { reading(); await waitingRead }
+      return snapshot
+    },
+  }, exclusive)
+  const page = (await import('../../src/fusion/pageStore.ts')).createPageStore('a', repo, () => {})
+  await repo.open()
+  const actions = page.store.getState()
+  await actions.addTable(8, 30, 40)
+  const id = page.store.getState().tables[0].id
+  await actions.updateTable(id, { x: 110, y: 75 })
+  assert.equal(repo.getSnapshot().pending, 2)
+  assert.equal(page.store.getState().tables[0].x, 110)
+  releaseWrite()
+  await inRead
+  await actions.updateTable(id, { x: 220 })
+  const positions: number[] = []
+  const off = repo.subscribe(() => { positions.push(page.store.getState().tables[0].x) })
+  releaseRead()
+  await repo.refresh()
+  off()
+  assert.ok(positions.length && positions.every(x => x === 220))
+  assert.deepEqual(sent, ['table.add', 'table.update', 'table.update'])
+  assert.equal((await transport.read()).data.tables[id].x, 220)
+  assert.equal(repo.getSnapshot().status, 'synced')
+  assert.deepEqual(await storage.list('a'), [])
+  page.unsubscribe(); repo.stop(); storage.close()
+})
+
+test('a contested background seat pauses later edits and preserves both durable drafts', { timeout: 4000 }, async () => {
+  const { transport } = setup(), storage = await openIndexedDbOutbox(new IDBFactory())
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  const repo = projectRepository('a', storage, { ...transport, execute: async c => {
+    if (c.type === 'guest.assign') await delayed
+    return transport.execute(c)
+  } }, exclusive)
+  await repo.open()
+  await repo.dispatch('table.add', { id: 't', seats: 8, label: '亲友桌', x: 0, y: 0 }, {})
+  for (const id of ['a', 'b']) await repo.dispatch('guest.add', { id, name: id, group: '' }, {})
+  await repo.dispatchLocal('guest.assign', { id: 'a', tableId: 't', seatIndex: 0 }, { 'guest:a': 0, 'table:t': 0 })
+  await repo.dispatchLocal('table.update', { id: 't', patch: { x: 15 } }, { 'table:t': 0 })
+  await transport.execute({ projectId: 'a', dataEpoch: 'e', operationId: 'other-editor', commandVersion: 1,
+    type: 'guest.assign', payload: { id: 'b', tableId: 't', seatIndex: 0 }, expectedRevisions: { 'guest:b': 0, 'table:t': 0 } })
+  release()
+  await repo.refresh()
+  const view = repo.getSnapshot()
+  assert.equal(view.status, 'conflict')
+  assert.equal(view.error, 'SEAT_OCCUPIED')
+  assert.equal(view.snapshot!.data.guests.a.tableId, null)
+  assert.equal(view.snapshot!.data.guests.b.seatIndex, 0)
+  assert.equal(view.snapshot!.data.tables.t.x, 0)
+  assert.deepEqual((await storage.list('a')).map(p => p.status), ['conflict', 'prepared'])
+  repo.stop(); storage.close()
+})
+
+test('a slow idle seating poll does not hold the first edit or replace a newer snapshot', { timeout: 4000 }, async () => {
+  const { transport } = setup(), storage = await openIndexedDbOutbox(new IDBFactory())
+  let reads = 0, notify!: () => void, release!: () => void
+  const started = new Promise<void>(resolve => { notify = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const repo = projectRepository('a', storage, { ...transport, read: async () => {
+    const value = await transport.read()
+    if (++reads === 2) { notify(); await gate }
+    return value
+  } }, exclusive)
+  await repo.open()
+  const poll = repo.poll()
+  await started
+  await repo.dispatchLocal('table.add', { id: 't', seats: 10, label: '亲友桌', x: 10, y: 20 }, {})
+  assert.equal(repo.getSnapshot().snapshot!.data.tables.t.x, 10)
+  await repo.refresh()
+  release(); await poll
+  assert.equal(repo.getSnapshot().snapshot!.data.tables.t.x, 10)
+  repo.stop(); storage.close()
+})

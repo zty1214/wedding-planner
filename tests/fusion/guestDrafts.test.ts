@@ -57,3 +57,18 @@ test('recovered guest edits retain their original revision and refuse newer clou
   assert.equal((await vault.list('a'))[0].phone, '00999')
   vault.close()
 })
+
+test('household drafts keep a stable member list on retry and preserve older single-person handoffs', async () => {
+  const { guestDraftCommand } = await import('../../src/fusion/guestDrafts.ts')
+  const { emptyCore } = await import('../../src/fusion/core.ts')
+  const snapshot = { dataEpoch: draft.dataEpoch, snapshotRevision: 0, data: emptyCore() }
+  const saved = { ...draft, count: '3' }
+  const request = guestDraftCommand(saved, snapshot)
+  assert.equal(request.type, 'household.create')
+  assert.deepEqual(request.payload, { id: draft.id, name: draft.name, group: draft.group, phone: draft.phone,
+    guestIds: [draft.entityId, draft.entityId + '-2', draft.entityId + '-3'] })
+  assert.deepEqual(guestDraftCommand(structuredClone(saved), snapshot), request)
+  assert.equal(guestDraftCommand({ ...draft, count: '1' }, snapshot).type, 'household.create')
+  assert.equal(guestDraftCommand(draft, snapshot).type, 'guest.add')
+  assert.throws(() => guestDraftCommand({ ...draft, count: '1.5' }, snapshot), /INVALID_INPUT/)
+})

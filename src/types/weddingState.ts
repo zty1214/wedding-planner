@@ -34,8 +34,10 @@ export interface WeddingState {
   setHouseholdStatus?: (id: string, patch: GuestStatusPatch) => Promise<boolean>
   updateGuest: (id: string, patch: Partial<Guest>) => SaveResult
   removeGuest: (id: string) => void
-  assignGuestToTable: (guestId: string, tableId: string | null, seatIndex: number | null) => void
-  swapGuestSeats?: (firstId: string, secondId: string) => void
+  assignGuestToTable: (guestId: string, tableId: string | null, seatIndex: number | null) => SaveResult
+  swapGuestSeats: (firstId: string, secondId: string) => SaveResult
+  insertSeat: (tableId: string, guestId: string, destination: number) => SaveResult
+  resizeTable: (tableId: string, seats: number) => SaveResult
   assignGuestToRoom: (guestId: string, roomId: string | null) => void | Promise<boolean>
   setGuestStayNeed?: (id: string, value: 'pending' | 'needed' | 'not_needed') => void
   clearGuestRoom?: (guestId: string, roomId: string) => Promise<boolean>

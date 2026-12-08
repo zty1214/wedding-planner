@@ -155,3 +155,30 @@ test('seat swap is atomic, preserves attendance and rejects stale peers without 
   await assert.rejects(send('guest.swapSeats', swap.payload, swap.expectedRevisions), { code: 'CONFLICT' })
   assert.deepEqual(await read(), after)
 })
+
+test('seat insertion and resizing retain order, attendance and detect changes to the guest list', async () => {
+  const { send, read, cmd, service } = setup()
+  await send('table.add', { id: 't', label: '亲友桌', seats: 12, x: 50, y: 40 })
+  for (const [id, seatIndex] of [['a', 0], ['b', 4], ['c', 11]] as const) {
+    await send('guest.add', { id, name: id, group: '家人' })
+    await send('guest.assign', { id, tableId: 't', seatIndex }, { [`guest:${id}`]: 0, 'table:t': 0 })
+  }
+  await send('guest.update', { id: 'b', patch: { attendance: 'confirmed' } }, { 'guest:b': 1 })
+  const before = { 'table:t': 0, 'guest:a': 1, 'guest:b': 2, 'guest:c': 1 }
+  const insert = cmd('table.insertSeat', { id: 't', guestId: 'c', seatIndex: 2 }, before)
+  const receipt = await service.execute(insert, 'collab')
+  assert.deepEqual(await service.execute(insert, 'collab'), receipt)
+  const ordered = await read()
+  assert.deepEqual(['a', 'b', 'c'].map(id => ordered.guests[id].seatIndex), [0, 5, 2])
+  await assert.rejects(send('table.resize', { id: 't', seats: 2 }, before), { code: 'CONFLICT' })
+  const current = { 'table:t': 0, 'guest:a': 1, 'guest:b': 3, 'guest:c': 2 }
+  await send('table.resize', { id: 't', seats: 2 }, current)
+  const after = await read()
+  assert.deepEqual(after.tables.t, { ...ordered.tables.t, seats: 2, revision: 1 })
+  assert.equal(after.guests.a.seatIndex, 0)
+  assert.equal(after.guests.c.seatIndex, 1)
+  assert.deepEqual(after.guests.b, { ...ordered.guests.b, revision: 4, tableId: null, seatIndex: null })
+  await assert.rejects(send('table.insertSeat', { id: 't', guestId: 'a', seatIndex: 1 },
+    { 'table:t': 1, 'guest:a': 1 }), { code: 'CONFLICT' })
+  assert.deepEqual(await read(), after)
+})

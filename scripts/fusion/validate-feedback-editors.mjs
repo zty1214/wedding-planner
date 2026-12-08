@@ -46,7 +46,13 @@ try {
  await page.getByRole('button',{name:'保留草稿并关闭编辑',exact:true}).click();await page.waitForFunction(()=>document.activeElement?.getAttribute('title')==='编辑');report.editing={desktopBottomGuestFocused:true,desktopReturnToRecord:true}
  const mobile=await browser.newPage({viewport:{width:390,height:844}});mobile.on('pageerror',e=>report.error=e.message);await mobile.goto(url.href);await mobile.getByText('已同步到云端',{exact:true}).waitFor();await mobile.getByRole('link',{name:'宾客名单',exact:true}).click()
  const search=mobile.getByPlaceholder('搜索姓名或手机号');assert.ok((await search.boundingBox()).y<844)
- await mobile.getByRole('button',{name:'添加宾客',exact:true}).click();const guestDialog=mobile.getByRole('dialog',{name:'添加宾客',exact:true});await guestDialog.waitFor();const name=guestDialog.getByRole('textbox',{name:'宾客姓名',exact:true});await name.fill('虚构手机草稿');await guestDialog.getByText('宾客草稿已保存在本机，尚未添加到共享名单。',{exact:true}).waitFor();await guestDialog.getByRole('button',{name:'保留草稿并关闭编辑',exact:true}).click();await guestDialog.waitFor({state:'hidden'});report.editing.mobileNewGuestModal=true
+ const householdForm=mobile.getByRole('form',{name:'添加一户宾客',exact:true})
+ await householdForm.getByLabel('人数',{exact:true}).fill('3')
+ await householdForm.getByRole('textbox',{name:'宾客姓名',exact:true}).fill('虚构手机草稿')
+ await mobile.getByText('宾客草稿已保存在本机，尚未添加到共享名单。',{exact:true}).waitFor()
+ assert.equal(await mobile.locator('dialog:modal').count(),0)
+ await householdForm.getByRole('button',{name:'保留草稿，填写下一户',exact:true}).click()
+ report.editing.mobileInlineHouseholdDraft=true
  await mobile.getByTitle('编辑',{exact:true}).last().click();const guestEdit=mobile.getByRole('dialog',{name:'编辑宾客',exact:true});await guestEdit.waitFor();await mobile.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='宾客姓名');await guestEdit.getByRole('button',{name:'保留草稿并关闭编辑',exact:true}).click();await mobile.waitForFunction(()=>document.activeElement?.getAttribute('title')==='编辑');report.editing.mobileBottomGuestModalAndReturn=true
  await mobile.getByRole('link',{name:'备婚笔记',exact:true}).click();await mobile.getByRole('button',{name:'备忘',exact:true}).click();await mobile.getByText('虚构编辑笔记25',{exact:true}).waitFor();report.editing.extraNoteCategoryVisible=true
  await mobile.getByRole('button',{name:'酒店',exact:true}).click();await mobile.getByRole('button',{name:'编辑',exact:true}).last().click();const noteDialog=mobile.getByRole('dialog',{name:'编辑笔记',exact:true});await noteDialog.waitFor();await mobile.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='笔记标题');await noteDialog.getByRole('button',{name:'关闭并保留草稿',exact:true}).click();await noteDialog.waitFor({state:'hidden'});await mobile.waitForFunction(()=>document.activeElement?.textContent==='编辑');report.editing.mobileBottomNoteModalAndReturn=true

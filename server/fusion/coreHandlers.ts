@@ -1,5 +1,6 @@
+import { insertedSeats, resizedSeats } from '../../src/fusion/seatOrder.ts'
 import type { Core, CoreGuest, CoreRoom } from '../../src/fusion/core.ts'
-import { adjacentEmptySeats, checkedHouseholdMembers, newGuest } from '../../src/fusion/households.ts'
+import { adjacentEmptySeats, checkedHouseholdMembers, householdMembers, memberNumber, newGuest, singleMemberName } from '../../src/fusion/households.ts'
 import { guestStays, setDatesInRoom, stayInRoom, writeGuestStays } from '../../src/fusion/guestStays.ts'
 import { MAX_GUEST_ROWS } from '../../src/fusion/guestRoster.ts'
 import { FUSION_ROOM_TYPES, TRAVEL_LABELS } from '../../src/types/index.ts'
@@ -200,6 +201,9 @@ export function coreHandlers(): Map<string, Handler> {
     fields(patch, [], ['name', 'group', 'phone', 'notes', 'side', 'attendance', 'travelMode'])
     const g = guest(c, p, cmd)
     touch(g, () => {
+      if (patch.name !== undefined && g.household && singleMemberName(g) === g.household.name && householdMembers(c, g.household.id).length === 1) {
+        g.household = { ...g.household, name: text(patch.name, true) }
+      }
       for (const k of ['name', 'group', 'phone', 'notes'] as const) if (Object.hasOwn(patch, k)) g[k] = text(patch[k], k === 'name')
       if (Object.hasOwn(patch, 'travelMode')) g.travelMode = travel(patch.travelMode)
       if (Object.hasOwn(patch, 'side')) {
@@ -211,13 +215,14 @@ export function coreHandlers(): Map<string, Handler> {
   })
   const usedHouseholdIds = (c: Core) => new Set(Object.values(c.guests).flatMap(g => g.household ? [g.household.id] : []))
   add('household.create', (c, p) => {
-    fields(p, ['id', 'name', 'group', 'guestIds'])
+    fields(p, ['id', 'name', 'group', 'guestIds'], ['phone'])
     const household = { id: id(p.id), name: text(p.name, true).trim() }, group = text(p.group)
     if (usedHouseholdIds(c).has(household.id)) throw new CommandError('CONFLICT')
     const members = ids(p.guestIds)
+    const phone = p.phone === undefined ? '' : text(p.phone)
     for (const [index, member] of members.entries()) {
       const name = members.length === 1 ? household.name : household.name + (index + 1)
-      insertGuest(c, { ...newGuest(member, name, group), household })
+      insertGuest(c, { ...newGuest(member, name, group), phone: index === 0 ? phone : '', household })
     }
   })
   add('household.merge', (c, p, cmd) => {
@@ -232,7 +237,15 @@ export function coreHandlers(): Map<string, Handler> {
     if (Object.values(c.guests).some(g => g.household && selectedHouseholds.has(g.household.id) && !selectedIds.has(g.id))) {
       throw new CommandError('CONFLICT')
     }
-    for (const g of members) touch(g, () => { g.household = household })
+    const rename = members.every(g => g.household?.id === household.id) && members[0].household?.name !== household.name
+    for (const g of members) touch(g, () => {
+      if (rename) {
+        const number = memberNumber(g)
+        if (number !== null) g.name = members.length === 1 ? household.name : household.name + number
+        else if (members.length === 1 && g.name === g.household?.name) g.name = household.name
+      }
+      g.household = household
+    })
   })
   add('household.setTravel', (c, p, cmd) => {
     fields(p, ['id', 'travelMode'])
@@ -302,6 +315,41 @@ export function coreHandlers(): Map<string, Handler> {
         t.seats = seats
       }
     })
+  })
+  function tableOccupants(c: Core, key: string, cmd: Command) {
+    const occupants = Object.values(c.guests).filter(g => g.tableId === key)
+    const guestRefs = Object.keys(cmd.expectedRevisions).filter(ref => ref.startsWith('guest:'))
+    if (occupants.length !== guestRefs.length) throw new CommandError('CONFLICT')
+    for (const g of occupants) expected(cmd, `guest:${g.id}`, g.revision)
+    return occupants
+  }
+  add('table.resize', (c, p, cmd) => {
+    fields(p, ['id', 'seats'])
+    const key = id(p.id), table = entity(c.tables, key), seats = finite(p.seats)
+    if (!Number.isSafeInteger(seats) || seats <= 0) invalid()
+    expected(cmd, `table:${key}`, table.revision)
+    const changes = resizedSeats(tableOccupants(c, key, cmd), seats)
+    for (const [guestId, seatIndex] of changes) {
+      const g = c.guests[guestId]
+      touch(g, () => {
+        g.seatIndex = seatIndex
+        if (seatIndex === null) g.tableId = null
+      })
+    }
+    touch(table, () => { table.seats = seats })
+  })
+  add('table.insertSeat', (c, p, cmd) => {
+    fields(p, ['id', 'guestId', 'seatIndex'])
+    const key = id(p.id), table = entity(c.tables, key), destination = finite(p.seatIndex)
+    expected(cmd, `table:${key}`, table.revision)
+    if (!Number.isSafeInteger(destination) || destination < 0 || destination >= table.seats) invalid()
+    const occupants = tableOccupants(c, key, cmd)
+    const source = entity(c.guests, id(p.guestId))
+    if (source.tableId !== key || source.seatIndex === null) throw new CommandError('CONFLICT')
+    for (const [guestId, seatIndex] of insertedSeats(occupants, source.seatIndex, destination)) {
+      const g = c.guests[guestId]
+      touch(g, () => { g.seatIndex = seatIndex })
+    }
   })
   add('room.update', (c, p, cmd) => {
     fields(p, ['id', 'patch']); const key = id(p.id), r = entity(c.rooms, key), patch = record(p.patch)

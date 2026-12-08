@@ -1,7 +1,9 @@
+import { MAX_GUEST_ROWS } from './guestRoster.ts'
 import type { Command } from './protocol.ts'
 export interface GuestDraft {
   handoff?: Command
   id: string; projectId: string; dataEpoch: string; entityId: string
+  count?: string
   guestRevision?: number
   name: string; group: string; phone: string; revision: number; updatedAt: string
 }
@@ -65,5 +67,12 @@ export function guestDraftCommand(draft: GuestDraft, snapshot: import('./reposit
     return { type: 'guest.update', payload: { id: draft.entityId, patch: fields }, expectedRevisions: { [`guest:${draft.entityId}`]: draft.guestRevision }, dataEpoch: draft.dataEpoch }
   }
   if (guest) throw Error('ALREADY_EXISTS')
+  const count = Number(draft.count ?? 1)
+  if (!Number.isSafeInteger(count) || count < 1 || count > MAX_GUEST_ROWS) throw Error('INVALID_INPUT')
+  if (draft.count !== undefined) {
+    // An interrupted form handoff must rebuild exactly the same membership on retry.
+    const guestIds = Array.from({ length: count }, (_, index) => index ? `${draft.entityId}-${index + 1}` : draft.entityId)
+    return { type: 'household.create', payload: { id: draft.id, ...fields, guestIds }, expectedRevisions: {}, dataEpoch: draft.dataEpoch }
+  }
   return { type: 'guest.add', payload: { id: draft.entityId, ...fields }, expectedRevisions: {}, dataEpoch: draft.dataEpoch }
 }

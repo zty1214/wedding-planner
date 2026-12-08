@@ -50,9 +50,9 @@ export default function FusionHouseholdMerge({ rows, tables, existing, onClose, 
         {shown.map(row => <li key={row.key} className="border-b border-gray-100 last:border-b-0">
           <label className="flex items-center gap-2 px-3 py-2 text-sm">
             <input type="checkbox" checked={selected.includes(row.key)} disabled={busy || row.key === existing}
-              aria-label={row.id ? `${row.name}（${row.members.length} 人）` : row.name}
+              aria-label={row.members.length > 1 ? `${row.name}（${row.members.length} 人）` : row.name}
               onChange={() => setSelected(current => current.includes(row.key) ? current.filter(key => key !== row.key) : [...current, row.key])} />
-            <span>{row.name}{row.id && `（${row.members.length} 人）`}</span>
+            <span>{row.name}{row.members.length > 1 && `（${row.members.length} 人）`}</span>
             <span className="text-xs text-gray-500">
               {row.id ? row.members.map(member => member.name).join('、') : [row.members[0].group,
                 tables.find(table => table.id === row.members[0].tableId)?.label,

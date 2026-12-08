@@ -4,6 +4,7 @@ import FusionGuestForm from '../fusion/FusionGuestForm'
 import FusionDialog from '../fusion/FusionDialog'
 import FusionRosterCard from '../fusion/FusionRosterCard'
 import FusionHouseholdMerge from '../fusion/FusionHouseholdMerge'
+import { orderedHouseholdMembers } from '../fusion/households'
 import { guestStays } from '../fusion/guestStays'
 import GuestRosterImport from '../fusion/GuestRosterImport'
 import { ExportContext } from '../fusion/ExportContext'
@@ -14,7 +15,7 @@ import { Plus, Trash2, Search, UserCheck, UserX, Pencil, Check, X, TagPlus, Down
 import type { Guest } from '../types'
 import type { GuestStatusPatch } from '../types/weddingState'
 import { exportGuestsToExcel } from '../utils/exportGuests'
-import { MAX_GUEST_ROWS, STAY_NEED_LABELS } from '../fusion/guestRoster'
+import { STAY_NEED_LABELS } from '../fusion/guestRoster'
 
 type ListSort = 'added' | 'recent' | 'table'
 const needsSeat = (guest: Guest) => !guest.tableId && guest.attendance !== 'declined'
@@ -24,7 +25,7 @@ export default function GuestsPage() {
   const openExport = useContext(ExportContext)
   const repo = useContext(RepositoryContext)
   const formEpoch = repo?.getSnapshot().snapshot?.dataEpoch
-  const { guests, tables, rooms, addGuest, addHousehold, mergeHousehold, setHouseholdStatus, updateGuest, removeGuest, addCustomGroup, setGuestStayNeed } = useWeddingStore()
+  const { guests, tables, rooms, addGuest, mergeHousehold, setHouseholdStatus, updateGuest, removeGuest, addCustomGroup, setGuestStayNeed } = useWeddingStore()
   const fusion = useFusionMode()
   const [declining, setDeclining] = useState<{ id: string; household: boolean } | null>(null)
   const [savingAttendance, setSavingAttendance] = useState(false)
@@ -41,10 +42,8 @@ export default function GuestsPage() {
   const [showAddGroup, setShowAddGroup] = useState(false)
   const [newGroup, setNewGroup] = useState('')
   const opener = useRef<HTMLElement | null>(null)
-  const [showHouseholdForm, setShowHouseholdForm] = useState(false)
-  const [showGuestEditor, setShowGuestEditor] = useState(false)
   function closeGuestEditor() {
-    setShowGuestEditor(false); setEditingId(null); setShowAddGroup(false)
+    setEditingId(null); setShowAddGroup(false)
     requestAnimationFrame(() => { if (opener.current?.isConnected) { opener.current.scrollIntoView({ block: 'nearest' }); opener.current.focus() } })
   }
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -71,7 +70,7 @@ export default function GuestsPage() {
     const guest = guests.find((g) => g.id === id)
     if (!guest) return
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setShowGuestEditor(true); setEditingId(id)
+    setEditingId(id)
     setEditName(guest.name)
     setEditGroup(guest.group)
     setEditPhone(guest.phone || '')
@@ -91,8 +90,9 @@ export default function GuestsPage() {
     })
   }
 
+  const needle = search.trim().toLocaleLowerCase()
   const filtered = guests.filter((g) => {
-    const matchSearch = g.name.includes(search) || (g.phone || '').includes(search) || g.household?.name.includes(search)
+    const matchSearch = [g.name, g.phone, g.household?.name].some(value => value?.toLocaleLowerCase().includes(needle))
     const matchGroup = selectedGroups.length === 0 || selectedGroups.includes(g.group)
     return matchSearch && matchGroup && (!onlyUnseated || needsSeat(g))
   })
@@ -258,7 +258,6 @@ export default function GuestsPage() {
       {/* Header with export */}
       <div className="planner-guests-heading flex items-center justify-between mb-4">
         <div><h2 className="text-base font-semibold text-gray-800">宾客名单</h2>{fusion && <p className="planner-description">记录每一位重要的人，确认出席与安排。</p>}</div>
-        {fusion && <button data-guest-form-switch className="md:hidden border rounded px-3" onClick={event => { opener.current = event.currentTarget; setShowGuestEditor(true); setEditingId(null) }}>添加宾客</button>}
         <button
           onClick={() => openExport ? openExport('guests') : exportGuestsToExcel(guests, tables)}
           disabled={guests.length === 0}
@@ -309,11 +308,11 @@ export default function GuestsPage() {
       </FusionDialog>}
 
       {/* Add form */}
-      <ResponsiveEditor enabled={fusion} label={editingId ? '编辑宾客' : '添加宾客'} open={showGuestEditor} forceModal={!!editingId}>
+      <ResponsiveEditor enabled={fusion && !!editingId} label="编辑宾客" open={!!editingId} forceModal>
       <div className="bg-white rounded-xl p-4 border border-gray-100 mb-4 [&_input]:min-w-0 [&_input]:max-w-full [&_select]:min-w-0 [&_select]:max-w-full">
         {fusion ? <>
-          {editingId && <h2 className="mb-3 text-base font-semibold">编辑宾客</h2>}
-          <FusionGuestForm key={JSON.stringify([formEpoch, editingId])} guestId={editingId ?? undefined} focusOnOpen={showGuestEditor || !!editingId} onClose={showGuestEditor || editingId ? closeGuestEditor : undefined} groups={allGroups} onAddGroup={() => setShowAddGroup(true)} />
+          <h2 className="mb-3 text-base font-semibold">{editingId ? '编辑宾客' : '添加一户宾客'}</h2>
+          <FusionGuestForm key={JSON.stringify([formEpoch, editingId])} guestId={editingId ?? undefined} focusOnOpen={!!editingId} onClose={editingId ? closeGuestEditor : undefined} groups={allGroups} onAddGroup={() => setShowAddGroup(true)} />
         </> : (
         <div className="flex gap-3 flex-wrap items-center">
           <input
@@ -430,7 +429,6 @@ export default function GuestsPage() {
             <option value="table">桌号（升序）</option>
           </select>
         </label>
-        {addHousehold && <button type="button" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => setShowHouseholdForm(true)}>添加一户</button>}
         {mergeHousehold && <button type="button" className="rounded-lg border px-3 py-1.5 text-sm" onClick={() => setMergeTarget('')}>合并成一户</button>}
         <GuestRosterImport />
       </div>}
@@ -445,64 +443,17 @@ export default function GuestsPage() {
         {fusion ? visibleRows.map(key => {
           const members = roster.get(key)!
           const household = members[0].household
-          if (!household) return renderMember(members[0])
+          if (!household || members.length === 1) return renderMember(members[0])
           const expanded = expandedHouseholds.includes(household.id)
           return <FusionRosterCard key={key} name={household.name} members={members} tables={tables} rooms={rooms}
             onStatus={patch => requestStatus(members, patch, household.id)} onEdit={() => setMergeTarget(key)} expanded={expanded}
             onToggleMembers={() => setExpandedHouseholds(current => expanded ? current.filter(id => id !== household.id) : [...current, household.id])}>
-            {expanded && members.map(renderMember)}
+            {expanded && orderedHouseholdMembers(members).map(renderMember)}
           </FusionRosterCard>
         }) : filtered.map(renderLegacyGuest)}
       </div>
       {mergeHousehold && mergeTarget !== null && <FusionHouseholdMerge rows={roster} tables={tables} existing={mergeTarget || undefined}
         onSave={mergeHousehold} onClose={() => setMergeTarget(null)} />}
-      {addHousehold && showHouseholdForm && <HouseholdForm groups={allGroups} save={addHousehold} onClose={() => setShowHouseholdForm(false)} />}
     </div>
   )
-}
-
-function HouseholdForm({ groups, save, onClose }: {
-  groups: string[]
-  save(name: string, group: string, count: number): Promise<boolean>
-  onClose(): void
-}) {
-  const [name, setName] = useState('')
-  const [group, setGroup] = useState(groups[0] ?? '')
-  const [count, setCount] = useState('2')
-  const [busy, setBusy] = useState(false)
-  const submitting = useRef(false)
-  const [error, setError] = useState('')
-  const size = Number(count)
-  const valid = !!name.trim() && Number.isSafeInteger(size) && size >= 1 && size <= MAX_GUEST_ROWS
-
-  return <FusionDialog label="添加一户" onClose={onClose}>
-    <form className="space-y-3" onSubmit={async event => {
-      event.preventDefault()
-      if (submitting.current || !valid) return
-      submitting.current = true; setBusy(true); setError('')
-      try {
-        if (await save(name.trim(), group, size)) onClose()
-        else setError('未能添加，请核对顶部同步状态后重试。')
-      } catch { setError('未能添加，请核对顶部同步状态后重试。') }
-      finally { submitting.current = false; setBusy(false) }
-    }}>
-      <h2 className="text-base font-semibold">添加一户</h2>
-      <label className="grid gap-1 text-sm">户名
-        <input autoFocus required value={name} onChange={event => setName(event.target.value)} />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="grid gap-1 text-sm">人数
-          <input type="number" min="1" max={MAX_GUEST_ROWS} required value={count} onChange={event => setCount(event.target.value)} />
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm">分组标签
-          <select value={group} onChange={event => setGroup(event.target.value)}>{groups.map(value => <option key={value}>{value}</option>)}</select>
-        </label>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" disabled={busy} onClick={onClose}>关闭</button>
-        <button type="submit" disabled={!valid || busy}>{busy ? '正在添加…' : '添加'}</button>
-      </div>
-    </form>
-  </FusionDialog>
 }

@@ -12,7 +12,7 @@ export interface ProjectSnapshot { role?: 'management' | 'collaboration'; dataEp
 export interface ProjectTransport extends CommandTransport { readAccess?(candidateHash?: string): Promise<{ revision: number; matches?: boolean }>; validateCommand?(command: Command): void; read(): Promise<ProjectSnapshot>; readRecycle?(): Promise<import('./recycle.ts').RecycleList>; readActivityMonth?(month: string): Promise<import('./activity.ts').ActivityMonth>; readHistory?(cursor?: string | null, day?: string | null): Promise<import('./history.ts').HistoryPage>; readVersion?(id: string): Promise<import('./history.ts').ProjectVersion> }
 export interface ExportSnapshot { restoreTarget?: { id: string; name: string }; projectId: string; source: 'confirmed' | 'draft'; capturedAt: string; snapshot: ProjectSnapshot }
 export type SaveState = 'loading' | 'synced' | 'saving_local' | 'local' | 'syncing' | 'unknown' | 'conflict' | 'forbidden' | 'local_error' | 'failed' | 'resume_required'
-export interface RepositoryView { snapshot: ProjectSnapshot | null; status: SaveState; pending: number; error: string | null; cacheError?: string | null }
+export interface RepositoryView { snapshot: ProjectSnapshot | null; status: SaveState; pending: number; error: string | null; cacheError?: string | null; backgroundSync?: boolean; localSaveFailed?: boolean }
 export type Exclusive = <T>(key: string, body: () => Promise<T>) => Promise<T>
 
 /** One project session. UI never writes directly to a database or silently rebases a conflict. */
@@ -20,8 +20,21 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
   let view: RepositoryView = { snapshot: null, status: 'loading', pending: 0, error: null }
   let stopped = false, confirmed = false
   let cloudSnapshot: ProjectSnapshot | null = null
+  let accessGeneration = 0
   let projectedDrafts = true
   let edits: Promise<unknown> = Promise.resolve()
+  // Local admission and snapshot replacement must be atomic with respect to each
+  // other. Network requests never hold this lane during an ordinary edit.
+  let localWrites: Promise<unknown> = Promise.resolve()
+  let background: Promise<void> | null = null
+  function localStep<T>(work: () => Promise<T>) {
+    const task = localWrites.then(work)
+    localWrites = task.catch(() => {})
+    return task
+  }
+  function afterBackground() {
+    return edits.then(() => background)
+  }
   const approved = new Set<string>()
   const draftKey = (c: Command) => JSON.stringify([c.dataEpoch, c.operationId])
   const listeners = new Set<() => void>()
@@ -30,7 +43,7 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
     if (stopped) return
     if (patch.status === 'synced' && patch.pending === 0) projectedDrafts = true
     if (patch.status === 'resume_required') projectedDrafts = false
-    if (patch.status === 'forbidden') { cloudSnapshot = null; confirmed = false; patch = { ...patch, snapshot: null } }
+    if (patch.status === 'forbidden') { accessGeneration++; cloudSnapshot = null; confirmed = false; patch = { ...patch, snapshot: null } }
     view = { ...view, ...patch }; listeners.forEach(fn => fn())
   }
   async function failure(error: unknown) {
@@ -46,45 +59,61 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
       throw error
     }
   }
-  async function readCurrent() {
-    const snapshot = await authorizedRead(() => transport.read())
+  async function rememberCurrent(snapshot: ProjectSnapshot) {
     if (!stopped) {
       cloudSnapshot = structuredClone(snapshot)
       try { await storage.saveConfirmed?.({ projectId, capturedAt: new Date().toISOString(), snapshot }); publish({ cacheError: null }) }
       catch { publish({ cacheError: 'CACHE_WRITE_FAILED' }) }
     }
+  }
+  async function readCurrent() {
+    const generation = accessGeneration
+    const snapshot = await authorizedRead(() => transport.read())
+    if (generation !== accessGeneration) throw new CommandError('FORBIDDEN')
+    await rememberCurrent(snapshot)
+    if (generation !== accessGeneration) throw new CommandError('FORBIDDEN')
     return snapshot
   }
-  async function flush() {
+  async function flush(allowAppends = false) {
     if (!confirmed || stopped || !view.snapshot) return
-    await exclusive(`planner:${projectId}`, async () => {
-      if (stopped) return
-      let epoch = view.snapshot!.dataEpoch
-      const all = await storage.list(projectId)
-      if (all.some(item => !approved.has(draftKey(item.command)))) {
-        confirmed = false; publish({ pending: all.length, status: 'resume_required', error: null }); return
-      }
-      for (const item of all.filter(item => item.command.dataEpoch !== epoch)) {
-        // Only confirm existing receipts for an old epoch; never execute these commands.
-        await box.confirm(projectId, item.command.dataEpoch, item.command.operationId)
-      }
-      const pending = await storage.list(projectId)
-      if (pending.some(item => !approved.has(draftKey(item.command)))) {
-        confirmed = false; publish({ pending: pending.length, status: 'resume_required', error: null }); return
-      }
-      if (pending.some(item => item.command.dataEpoch !== epoch)) { publish({ pending: pending.length, status: 'conflict', error: 'PROJECT_REPLACED' }); return }
-      if (pending.some(item => !Number.isSafeInteger(item.sequence) || Number(item.sequence) <= 0)) { publish({ status: 'failed', error: 'DRAFT_ORDER_UNKNOWN' }); return }
-      publish({ pending: pending.length })
+    return exclusive(`planner:${projectId}`, async () => {
+      if (stopped || !view.snapshot) return
+      let epoch = view.snapshot.dataEpoch
+      const pending = await localStep(async () => {
+        const all = await storage.list(projectId)
+        if (all.some(item => !approved.has(draftKey(item.command)))) {
+          confirmed = false; publish({ pending: all.length, status: 'resume_required', error: null }); return
+        }
+        for (const item of all.filter(item => item.command.dataEpoch !== epoch)) {
+          // Only confirm existing receipts for an old epoch; never execute these commands.
+          await box.confirm(projectId, item.command.dataEpoch, item.command.operationId)
+        }
+        const pending = await storage.list(projectId)
+        if (pending.some(item => !approved.has(draftKey(item.command)))) {
+          confirmed = false; publish({ pending: pending.length, status: 'resume_required', error: null }); return
+        }
+        if (pending.some(item => item.command.dataEpoch !== epoch)) { publish({ pending: pending.length, status: 'conflict', error: 'PROJECT_REPLACED' }); return }
+        if (pending.some(item => !Number.isSafeInteger(item.sequence) || Number(item.sequence) <= 0)) { publish({ status: 'failed', error: 'DRAFT_ORDER_UNKNOWN' }); return }
+        publish({ pending: pending.length })
+        return pending
+      })
+      if (!pending) return
       for (const item of pending) {
-        if (stopped) return
+        if (stopped || !confirmed) return
         if (item.command.dataEpoch !== epoch) { publish({ status: 'conflict', error: 'PROJECT_REPLACED' }); return }
         publish({ status: 'syncing', error: null })
         const result = await box.send(projectId, epoch, item.command.operationId)
+        if (stopped || !confirmed) return
         if (result.status !== 'synced') {
           if (result.status === 'conflict' || result.status === 'failed') {
             // A rejected operation and its dependants are drafts, not current arrangements.
             // Keep the entire frozen queue, but stop presenting its optimistic projection.
-            projectedDrafts = false
+            const rejected = result.status
+            await localStep(async () => {
+              projectedDrafts = false
+              publish({ status: rejected })
+            })
+            if (stopped || !confirmed) return
             let current = cloudSnapshot
             let readFailed = false
             try { current = await readCurrent() } catch {
@@ -93,7 +122,7 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
               readFailed = true
             }
             publish({ snapshot: current ? structuredClone(current) : null, status: result.status,
-              error: current && current.dataEpoch !== epoch ? 'PROJECT_REPLACED' : readFailed ? 'CONFIRMED_READ_FAILED' : 'REJECTED_CURRENT_CONFIRMED' })
+              error: current && current.dataEpoch !== epoch ? 'PROJECT_REPLACED' : readFailed ? 'CONFIRMED_READ_FAILED' : result.reason === 'SEAT_OCCUPIED' ? 'SEAT_OCCUPIED' : 'REJECTED_CURRENT_CONFIRMED' })
             return
           }
           if (result.status === 'forbidden') { await failure(new CommandError('FORBIDDEN')); return }
@@ -104,15 +133,84 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
         if (result.receipt.resultDataEpoch) epoch = result.receipt.resultDataEpoch
         publish({ pending: Math.max(0, view.pending - 1) })
       }
+      // Read back once the known prefix has drained. Edits arriving during
+      // this read retain their local projection until their own receipts arrive.
+      if (allowAppends && view.pending > 0) return true
       const current = await readCurrent()
-      // Never hide drafts from a replaced project epoch behind a clean status.
-      if (current.dataEpoch !== epoch) { publish({ status: 'conflict', error: 'PROJECT_REPLACED' }); return }
-      const remaining = await storage.list(projectId)
-      if (remaining.length) {
-        confirmed = false; publish({ snapshot: current, status: 'resume_required', pending: remaining.length, error: null }); return
-      }
-      publish({ snapshot: current, status: 'synced', pending: 0, error: null })
+      return localStep(async () => {
+        if (stopped || !confirmed || view.status === 'forbidden') return
+        if (current.dataEpoch !== epoch) {
+          publish({ snapshot: current, status: 'conflict', error: 'PROJECT_REPLACED' })
+          return
+        }
+        const remaining = await storage.list(projectId)
+        if (remaining.length) {
+          if (allowAppends && remaining.every(item => approved.has(draftKey(item.command)))) return true
+          confirmed = false
+          publish({ snapshot: current, status: 'resume_required', pending: remaining.length, error: null })
+          return
+        }
+        publish({ snapshot: current, status: 'synced', pending: 0, error: null })
+      })
     })
+  }
+
+  function syncInBackground() {
+    if (background) return background
+    publish({ backgroundSync: true })
+    background = (async () => {
+      try {
+        let more
+        do {
+          more = await flush(true)
+          // A local transaction may finish just after the empty-queue check.
+        } while (!stopped && confirmed && (more || (view.status === 'local' && view.pending > 0)))
+      } catch (error) {
+        if (!stopped) await failure(error)
+      } finally {
+        background = null
+        publish({ backgroundSync: false })
+      }
+    })()
+    return background
+  }
+  async function prepare(command: Command, onLocalSave?: () => void) {
+    const { type, dataEpoch } = command
+    if (stopped || !confirmed || !view.snapshot || ['conflict', 'forbidden', 'failed'].includes(view.status)) throw new Error('EDITING_PAUSED')
+    if (dataEpoch !== view.snapshot.dataEpoch) throw new CommandError('PROJECT_REPLACED')
+    if ((type === 'version.save' || replacesEpoch(type)) && (view.status !== 'synced' || view.pending)) throw new Error('EDITING_PAUSED')
+    const snapshot = view.snapshot
+    transport.validateCommand?.(command)
+    const projected = projectDraft(snapshot, command)
+    publish({ status: 'saving_local', error: null, localSaveFailed: false })
+    try { await box.prepare(command) } catch {
+      if (confirmed && view.snapshot) publish({ status: 'local_error', error: 'LOCAL_SAVE_FAILED', localSaveFailed: true })
+      return false
+    }
+    if (stopped || !confirmed || !view.snapshot) return true
+    approved.add(draftKey(command))
+    if (!projected.complete) projectedDrafts = false
+    publish({ snapshot: projected.snapshot, status: 'local', pending: view.pending + 1 })
+    // The UI may continue with a durable local entity while this request awaits cloud confirmation.
+    onLocalSave?.()
+    return true
+  }
+
+  function submit(command: Command, syncLater: boolean, onLocalSave?: () => void) {
+    const task = (syncLater ? edits : afterBackground()).then(async () => {
+      if (!await localStep(() => prepare(command, onLocalSave))) return false
+      if (syncLater) void syncInBackground()
+      else {
+        try { await flush() } catch (error) { await failure(error) }
+      }
+      return true
+    })
+    const result = task.catch(error => {
+      if (!['conflict', 'forbidden', 'failed'].includes(view.status)) publish({ error: error instanceof CommandError ? error.code : 'EDITING_PAUSED' })
+      return false
+    })
+    edits = result
+    return result
   }
   return {
     projectId,
@@ -125,7 +223,7 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
     },
     /** Read-only reconstruction: no approvals, queue changes, sends or revision rebasing. */
     captureRecoveredDraft() {
-      const task = edits.then(() => exclusive(`planner:${projectId}`, async (): Promise<ExportSnapshot> => {
+      const task = afterBackground().then(() => exclusive(`planner:${projectId}`, async (): Promise<ExportSnapshot> => {
         if (stopped) throw Error('EXPORT_UNAVAILABLE')
         // Authorize before reading local arrangements or querying their receipts.
         await readCurrent()
@@ -212,7 +310,7 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
     /** Drop only the exact reviewed batch. Unknown in-flight results must be resolved first. */
     discardDrafts(expected: Pending[], preserve = false) {
       const frozen = structuredClone(expected)
-      const task = edits.then(() => exclusive(`planner:${projectId}`, async () => {
+      const task = afterBackground().then(() => exclusive(`planner:${projectId}`, async () => {
         if (stopped) throw Error('EDITING_PAUSED')
         const pending = await storage.list(projectId)
         if (canonicalJson(pending) !== canonicalJson(frozen)) throw Error('DRAFTS_CHANGED')
@@ -274,7 +372,7 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
       } catch (error) { await failure(error) }
     },
     async resume() {
-      const task = edits.then(async () => {
+      const task = afterBackground().then(async () => {
         // Recheck access before explicitly resuming denied drafts; never alter their frozen intent.
         const snapshot = await readCurrent()
         const pending = await storage.list(projectId)
@@ -293,7 +391,7 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
     /** Receipt lookup precedes current entity/epoch checks; this never sends or approves. */
     reconcileHandoff(input: Command) {
       const command = structuredClone(input)
-      const task = edits.then(() => exclusive(`planner:${projectId}`, async () => {
+      const task = afterBackground().then(() => exclusive(`planner:${projectId}`, async () => {
         assertCommand(command)
         if (stopped || command.projectId !== projectId) throw new CommandError('FORBIDDEN')
         await authorizedRead(() => transport.read())
@@ -306,33 +404,41 @@ export function projectRepository(projectId: string, storage: OutboxStorage, tra
       edits = task.catch(() => {})
       return task
     },
-    /** Payload and expected revisions are frozen before network I/O. */
     dispatch(type: string, payload: Json, expectedRevisions: Record<string, number>, dataEpoch = view.snapshot?.dataEpoch, operationId: string = crypto.randomUUID(), onLocalSave?: () => void) {
-      const frozen = structuredClone({ type, payload, expectedRevisions })
-      const task = edits.then(async () => {
-        if (stopped || !confirmed || !view.snapshot || ['conflict', 'forbidden', 'failed'].includes(view.status)) throw new Error('EDITING_PAUSED')
-        if (dataEpoch !== view.snapshot.dataEpoch) throw new CommandError('PROJECT_REPLACED')
-        if ((type === 'version.save' || replacesEpoch(type)) && (view.status !== 'synced' || view.pending)) throw new Error('EDITING_PAUSED')
-        const snapshot = view.snapshot
-        const command: Command = { projectId, dataEpoch: snapshot.dataEpoch, operationId, commandVersion: 1, ...frozen }
-        transport.validateCommand?.(command)
-        const projected = projectDraft(snapshot, command)
-        publish({ status: 'saving_local', error: null })
-        try { await box.prepare(command) } catch { publish({ status: 'local_error', error: 'LOCAL_SAVE_FAILED' }); return false }
-        approved.add(draftKey(command))
-        if (!projected.complete) projectedDrafts = false
-        publish({ snapshot: projected.snapshot, status: 'local', pending: view.pending + 1 })
-        // The UI may continue with a durable local entity while this request awaits cloud confirmation.
-        onLocalSave?.()
-        try { await flush() } catch (error) { await failure(error) }
-        return true // The frozen request is durable even when cloud confirmation is pending.
-      })
-      const result = task.catch(error => { publish({ error: error instanceof CommandError ? error.code : 'EDITING_PAUSED' }); return false })
-      edits = result
-      return result
+      if (!dataEpoch) return Promise.resolve(false)
+      return submit(structuredClone({ projectId, type, payload, expectedRevisions, dataEpoch, operationId, commandVersion: 1 }), false, onLocalSave)
+    },
+    dispatchLocal(type: string, payload: Json, expectedRevisions: Record<string, number>, dataEpoch = view.snapshot?.dataEpoch, operationId: string = crypto.randomUUID()) {
+      if (!dataEpoch) return Promise.resolve(false)
+      return submit(structuredClone({ projectId, type, payload, expectedRevisions, dataEpoch, operationId, commandVersion: 1 }), true)
+    },
+    async poll() {
+      // A routine read may already be in flight when editing starts.
+      // Only install its snapshot if no edit or recovery has started since.
+      const checkpoint = edits
+      await checkpoint
+      if (stopped || checkpoint !== edits || background || view.status === 'forbidden') return
+      if (confirmed && projectedDrafts && view.pending && ['unknown', 'local'].includes(view.status)) return syncInBackground()
+      if (!confirmed || view.status !== 'synced') return this.refresh()
+      const idle = () => !stopped && !background && checkpoint === edits && view.status === 'synced'
+      try {
+        const snapshot = await authorizedRead(() => transport.read())
+        const sharedDrafts = await localStep(async () => {
+          if (!idle()) return false
+          if ((await storage.list(projectId)).length) return true
+          if (!idle()) return false
+          await rememberCurrent(snapshot)
+          if (idle()) publish({ snapshot, error: null })
+          return false
+        })
+        if (sharedDrafts && idle()) await this.refresh()
+      } catch (error) {
+        if (idle()) await failure(error)
+      }
     },
     async refresh() {
-      const task = edits.then(async () => {
+      if (background) return background
+      const task = afterBackground().then(async () => {
         if (stopped || view.status === 'forbidden') return
         try {
           const pending = await storage.list(projectId)

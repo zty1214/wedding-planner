@@ -1,12 +1,11 @@
 import { usePendingInputGuard } from './PendingInputGuard'
 import { handoffForm } from './formHandoff'
-import { NOTE_CATEGORIES } from '../types'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { RepositoryContext } from './RepositoryContext'
 import { openNoteDraftVault } from './noteDrafts'
 import type { NoteDraft, NoteDraftVault } from './noteDrafts'
 
-export default function FusionNotesEditor({ category, noteId, onClose }: { category: string; noteId: string | null; onClose(): void }) {
+export default function FusionNotesEditor({ category, categories, noteId, onClose, onPublished }: { category: string; categories: string[]; noteId: string | null; onClose(): void; onPublished(category: string): void }) {
   const repo = useContext(RepositoryContext)!
   const input = useRef<HTMLInputElement>(null)
   const submission = useRef<Promise<void> | null>(null)
@@ -111,10 +110,10 @@ export default function FusionNotesEditor({ category, noteId, onClose }: { categ
           expectedRevisions: value.noteId ? { [`note:${value.noteId}`]: value.noteRevision! } : {}, dataEpoch: value.dataEpoch }
       }, (draft, expected) => vault.current!.save(draft, expected), draft => {
         current.current = draft; revision.current = draft.revision; setForm(draft)
-      })
+      }, 'local')
       if (!handed) { setStatus('尚未完成交接，原提交已冻结；请点击核对原提交重试。'); return }
       await vault.current!.remove(handed)
-      onClose()
+      onPublished(value.category)
     } catch { setStatus('未能完成交接核对或清理，草稿仍保留。可重试核对；如云端已变化，请关闭后重新打开当前笔记编辑。') }
     finally { setBusy(false) }
   }
@@ -125,7 +124,7 @@ export default function FusionNotesEditor({ category, noteId, onClose }: { categ
       {drafts.map(d => <button key={d.id} disabled={busy || !ready} onClick={() => void recover(d)} className="block text-left text-rose-600 py-1">{d.title || '无标题'} · {d.category} · {new Date(d.updatedAt).toLocaleString('zh-CN')}</button>)}
     </details>}
     <label className="block text-sm">分类 <select aria-label="笔记分类" disabled={busy || !ready || !!form.handoff} value={form.category} onChange={e => update({ category: e.target.value })} className="border rounded p-1">
-      {[...new Set([...NOTE_CATEGORIES, form.category])].map(c => <option key={c}>{c}</option>)}
+      {[...new Set([...categories, form.category])].map(c => <option key={c}>{c}</option>)}
     </select></label>
     <input ref={input} aria-label="笔记标题" disabled={busy || !ready || !!form.handoff} value={form.title} onChange={e => update({ title: e.target.value })} placeholder="标题（选填）" className="w-full border-b p-2" />
     <textarea aria-label="笔记正文" disabled={busy || !ready || !!form.handoff} value={form.content} onChange={e => update({ content: e.target.value })} rows={5} className="w-full border rounded p-2" placeholder="未发布的正文也会保存到本机" />

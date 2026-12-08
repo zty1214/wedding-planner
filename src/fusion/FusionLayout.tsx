@@ -29,13 +29,19 @@ function ProjectView({ session, projectId, notice }: { session: Session; project
   const [exportKind, setExportKind] = useState<'guests' | 'rooms' | 'seating' | null>(null)
   const [showDrafts, setShowDrafts] = useState(false)
   const [showAccess, setShowAccess] = useState(false)
+  useEffect(() => refreshSignals(() => session.repo.poll()), [session])
   const editingPaused = !state.snapshot || ['loading', 'saving_local', 'syncing', 'resume_required', 'conflict', 'forbidden', 'failed'].includes(state.status)
+  const pausePage = !state.snapshot || ['loading', 'resume_required', 'conflict', 'forbidden', 'failed'].includes(state.status)
+    || (state.status === 'syncing' && !state.backgroundSync)
+  const syncingLabel = state.backgroundSync && ['local', 'syncing'].includes(state.status)
+    ? state.pending ? `已存本机 · ${state.pending} 项待同步` : '正在核对云端结果'
+    : labels[state.status] + (state.pending ? `（${state.pending} 项）` : '')
   const errorLabels: Record<string, string> = { REJECTED_CURRENT_CONFIRMED: '修改未提交，已重新读取云端安排。', CONFIRMED_READ_FAILED: '修改未提交，暂未读到最新云端安排。', REQUEST_TOO_LARGE: '内容超出当前单次保存大小，请缩短或拆分；输入尚未提交。', INVALID_INPUT: '此操作当前不可用或输入不符合要求', CONFLICT: '数据已被更新，请先处理冲突', SEAT_OCCUPIED: '座位已被占用', NETWORK_ERROR: '暂时无法连接云端', EDITING_PAUSED: '请先处理未完成的保存', PROJECT_REPLACED: '项目已恢复到另一版本，旧草稿未提交' }
   return <RepositoryContext.Provider value={session.repo}><PageStoreContext.Provider value={session.page.store}><ExportContext.Provider value={setExportKind}>
     <FusionShell projectId={projectId} state={state.status}
       title={state.snapshot && <FusionFieldEditor kind="project" entityId="config" label="项目标题" value={state.snapshot.data.config.title} disabled={editingPaused} />}
-      status={<>{labels[state.status]}{state.pending ? `（${state.pending} 项）` : ''}</>}
-      resume={(['resume_required', 'unknown', 'local'].includes(state.status) || state.error === 'PROJECT_REPLACED') && <button className="border rounded px-3 py-1" onClick={() => void session.repo.resume()}>确认并继续同步</button>}
+      status={syncingLabel}
+      resume={((!state.backgroundSync && ['resume_required', 'unknown', 'local'].includes(state.status)) || state.error === 'PROJECT_REPLACED') && <button className="border rounded px-3 py-1" onClick={() => void session.repo.resume()}>确认并继续同步</button>}
       actions={<>
         {state.snapshot?.role === 'management' && <button onClick={() => setShowAccess(value => !value)}>协作链接</button>}
         <button disabled={!state.snapshot} onClick={() => setExportKind('guests')}>导出表格</button>
@@ -45,8 +51,9 @@ function ProjectView({ session, projectId, notice }: { session: Session; project
       {state.cacheError && <p role="alert" className="bg-amber-50 text-amber-900 px-4 py-2">{state.cacheError === 'CACHE_CLEAR_FAILED'
         ? '本机参考快照清理失败，页面已停止展示；请保留自己的草稿后清理此站点缓存。'
         : '云端读取已完成，但参考快照未能保存在本机。原有草稿仍保留，暂不能保证重开后的参考版本可用。'}</p>}
-      {(notice || state.error) && <div role="alert" className="bg-amber-50 text-amber-900 px-4 py-2">{notice || errorLabels[state.error!] || '操作未完成，请保留本地草稿并重试。'}</div>}
-      {['REJECTED_CURRENT_CONFIRMED', 'CONFIRMED_READ_FAILED'].includes(state.error ?? '') && <p role="status" className="planner-recovery-notice bg-amber-50 text-amber-900 px-4 py-2">
+      {state.localSaveFailed && <p role="alert">上次修改未能存到本机，请重试。</p>}
+      {(notice || (state.error && state.error !== 'LOCAL_SAVE_FAILED')) && <div role="alert" className="bg-amber-50 text-amber-900 px-4 py-2">{notice || errorLabels[state.error!] || '操作未完成，请保留本地草稿并重试。'}</div>}
+      {['REJECTED_CURRENT_CONFIRMED', 'SEAT_OCCUPIED', 'CONFIRMED_READ_FAILED'].includes(state.error ?? '') && <p role="status" className="planner-recovery-notice bg-amber-50 text-amber-900 px-4 py-2">
         {state.error === 'CONFIRMED_READ_FAILED' ? '暂未读到最新云端安排，页面显示最近确认的副本。' : '页面显示云端确认的安排。'}
         被拒绝的修改及后续操作保留在本机草稿，后续发送已暂停；请查看草稿核对。
       </p>}
@@ -54,7 +61,7 @@ function ProjectView({ session, projectId, notice }: { session: Session; project
       {showAccess && state.snapshot?.role === 'management' && <FusionDialog label="协作链接管理" onClose={() => setShowAccess(false)}><AccessPanel projectId={projectId} transport={session.transport} repo={session.repo} onClose={() => setShowAccess(false)} /></FusionDialog>}
       {showDrafts && <FusionDialog label="本机草稿" onClose={() => setShowDrafts(false)}><DraftPanel repo={session.repo} onClose={() => setShowDrafts(false)} /></FusionDialog>}
       {!state.snapshot ? <p className="p-8">{labels[state.status]}。请使用包含访问凭证的项目链接。</p>
-        : <fieldset disabled={editingPaused} className="flex-1 overflow-hidden min-h-0 min-w-0 w-full border-0 p-0 m-0" inert={editingPaused || undefined}><Outlet /></fieldset>}
+        : <fieldset disabled={pausePage} className="flex-1 overflow-hidden min-h-0 min-w-0 w-full border-0 p-0 m-0" inert={pausePage || undefined}><Outlet /></fieldset>}
     </FusionShell>
   </ExportContext.Provider></PageStoreContext.Provider></RepositoryContext.Provider>
 }
@@ -98,8 +105,7 @@ export default function FusionLayout() {
       const exclusive: Exclusive = (key, body) => navigator.locks.request(key, body)
       const repo = projectRepository(projectId, storage, transport, exclusive)
       const page = createPageStore(projectId, repo, setNotice)
-      const stopRefresh = refreshSignals(() => repo.refresh())
-      close = () => { stopRefresh(); page.unsubscribe(); repo.stop(); storage.close() }
+      close = () => { page.unsubscribe(); repo.stop(); storage.close() }
       setSession({ repo, page, transport }); await repo.open()
     })().catch(error => {
       if (!stopped) setNotice(error instanceof Error && error.message === 'CONFIG' ? '新数据入口尚未配置 CloudBase 环境。' : '项目暂时无法打开。请检查链接凭证、网络和浏览器支持情况。')

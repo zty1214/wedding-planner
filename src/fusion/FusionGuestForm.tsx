@@ -1,4 +1,6 @@
 import { usePendingInputGuard } from './PendingInputGuard'
+import { householdMembers, singleMemberName } from './households'
+import { MAX_GUEST_ROWS } from './guestRoster'
 import { handoffForm } from './formHandoff'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { RepositoryContext } from './RepositoryContext'
@@ -17,7 +19,10 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
   const saveSequence = useRef(0)
   const failed = useRef(false), submitting = useRef(false)
   usePendingInputGuard(failed)
-  const [form, setForm] = useState({ name: original?.name ?? '', group: original?.group ?? groups[0] ?? '', phone: original?.phone ?? '' })
+  const [form, setForm] = useState(() => {
+    const single = original?.household && initial.current && householdMembers(initial.current.data, original.household.id).length === 1
+    return { count: '1', name: single ? singleMemberName(original) : original?.name ?? '', group: original?.group ?? groups[0] ?? '', phone: original?.phone ?? '' }
+  })
   const [ready, setReady] = useState(false), [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<GuestDraft[]>([]), [message, setMessage] = useState('正在读取本机宾客草稿…')
   useEffect(() => {
@@ -67,7 +72,7 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
       if (failed.current) { setMessage('当前输入尚未成功保存，请先复制留存。'); return }
       setSaved(await vault.current!.list(repo.projectId))
       active.current = draft ? structuredClone(draft) : null
-      setForm(draft ? { name: draft.name, group: draft.group, phone: draft.phone } : { name: '', group: groups[0] ?? '', phone: '' })
+      setForm(draft ? { count: draft.count ?? '1', name: draft.name, group: draft.group, phone: draft.phone } : { count: '1', name: '', group: groups[0] ?? '', phone: '' })
       setMessage(draft?.handoff ? '原提交已冻结，可能已进入队列或同步成功。请点击核对原提交；新的修改请重新打开当前记录编辑。' : draft ? '已载入本机草稿，请核对后提交；不会自动同步。' : '原草稿留在本机，可以开始填写另一位宾客。')
     } catch { setMessage('无法切换草稿，当前输入保留，请重试。') }
     finally { submitting.current = false; setBusy(false) }
@@ -78,8 +83,11 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
     submission.current = task
     return task
   }
+  const editing = active.current ? active.current.guestRevision !== undefined : !!guestId
+  const count = Number(form.count)
+  const valid = !!form.name.trim() && (editing || (Number.isSafeInteger(count) && count >= 1 && count <= MAX_GUEST_ROWS))
   async function submitDraft() {
-    if (!ready || submitting.current || !form.name.trim()) return
+    if (!ready || submitting.current || !valid) return
     submitting.current = true; setBusy(true)
     try {
       await queue.current
@@ -87,11 +95,13 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
       if (failed.current || !draft || !snapshot) return
       if (!draft.handoff && (await repo.readDrafts()).some(item => ['guest.add', 'guest.update'].includes(item.command.type) && (item.command.payload as { id?: string })?.id === draft.entityId)) { setMessage('这份草稿已有待确认请求，请先处理本机命令草稿。'); return }
       const handed = await handoffForm(draft, repo, () => guestDraftCommand(draft, snapshot),
-        (value, expected) => vault.current!.save(value, expected), value => { active.current = value })
+        (value, expected) => vault.current!.save(value, expected), value => { active.current = value }, 'local')
       if (!handed) { setMessage('尚未完成交接，原提交已冻结在本机；可点击核对原提交重试。'); return }
       try { await vault.current!.remove(handed) } catch { setMessage('请求已交接，但表单清理失败。请点击核对原提交；不会重复添加。'); return }
-      active.current = null; setForm({ name: '', phone: '', group: form.group })
-      setSaved(await vault.current!.list(repo.projectId)); setMessage('保存请求已保存；云端同步状态请查看顶部。'); onClose?.()
+      active.current = null; setForm({ count: '1', name: '', phone: '', group: form.group })
+      setSaved(await vault.current!.list(repo.projectId)); setMessage(repo.getSnapshot().status === 'synced' ? (editing ? '宾客资料已保存。' : '已添加，可继续填写下一户。') : '请求已存本机，云端结果请查看顶部。')
+      if (onClose) onClose()
+      else requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
     } catch { setMessage('操作未完成，表单保留；请核对本机草稿与共享名单后重试。') } finally { submitting.current = false; setBusy(false) }
   }
   async function close() {
@@ -104,16 +114,27 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
     } finally { submitting.current = false; setBusy(false) }
   }
   return <div className="space-y-2">
-    <div className="flex gap-3 flex-wrap">
-      <input ref={input} aria-label="宾客姓名" placeholder="宾客姓名" disabled={!ready || busy || !!active.current?.handoff} value={form.name} onChange={e => change({ name: e.target.value })} className="border rounded px-3 py-2" />
-      <select aria-label="宾客分组" disabled={!ready || busy || !!active.current?.handoff} value={form.group} onChange={e => change({ group: e.target.value })} className="border rounded px-3 py-2">
-        {[...new Set([...groups, form.group])].map(group => <option key={group}>{group}</option>)}
-      </select>
-      <input aria-label="宾客电话" placeholder="手机号（选填）" disabled={!ready || busy || !!active.current?.handoff} value={form.phone} onChange={e => change({ phone: e.target.value })} className="border rounded px-3 py-2" />
-      <button disabled={!ready || busy || !form.name.trim()} onClick={() => void submit()} className="bg-rose-500 text-white rounded px-3 py-2">{active.current?.handoff ? '核对原提交' : (active.current ? active.current.guestRevision !== undefined : !!guestId) ? '保存修改' : '添加'}</button>
-      <button disabled={busy} onClick={onAddGroup}>添加自定义类别</button>
-      {onClose ? <button data-editor-close disabled={busy} onClick={() => void close()}>保留草稿并关闭编辑</button> : <button disabled={!ready || busy} onClick={() => void recover()}>保留草稿，填写另一位</button>}
-    </div>
+    <form aria-label={editing ? '修改宾客资料' : '添加一户宾客'} onSubmit={e => { e.preventDefault(); void submit() }} className="flex items-end gap-3 flex-wrap">
+      <label className="grid gap-1 text-sm">{editing ? '姓名' : '姓名或户名'}
+        <input ref={input} aria-label="宾客姓名" placeholder={editing ? '宾客姓名' : '例如：王敏'} disabled={!ready || busy || !!active.current?.handoff} value={form.name} onChange={e => change({ name: e.target.value })} className="border rounded px-3 py-2" />
+      </label>
+      {!editing && <label className="grid gap-1 text-sm">人数
+        <input type="number" min="1" max={MAX_GUEST_ROWS} step="1" required value={form.count}
+          disabled={!ready || busy || !!active.current?.handoff} onChange={e => change({ count: e.target.value })} className="w-20 border rounded px-3 py-2" />
+      </label>}
+      <label className="grid gap-1 text-sm">分组
+        <select aria-label="宾客分组" disabled={!ready || busy || !!active.current?.handoff} value={form.group} onChange={e => change({ group: e.target.value })} className="border rounded px-3 py-2">
+          {[...new Set([...groups, form.group])].map(group => <option key={group}>{group}</option>)}
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm">{!editing && count > 1 ? '首位成员电话（选填）' : '电话（选填）'}
+        <input aria-label="宾客电话" placeholder="手机号（选填）" disabled={!ready || busy || !!active.current?.handoff} value={form.phone} onChange={e => change({ phone: e.target.value })} className="border rounded px-3 py-2" />
+      </label>
+      <button type="submit" disabled={!ready || busy || !valid} className="bg-rose-500 text-white rounded px-3 py-2">{active.current?.handoff ? '核对原提交' : editing ? '保存修改' : '添加'}</button>
+      <button type="button" disabled={busy} onClick={onAddGroup}>添加自定义类别</button>
+      {onClose ? <button type="button" data-editor-close disabled={busy} onClick={() => void close()}>保留草稿并关闭编辑</button> : <button type="button" disabled={!ready || busy} onClick={() => void recover()}>保留草稿，填写下一户</button>}
+    </form>
+    {!editing && valid && count > 1 && <p className="text-xs text-gray-500">成员姓名：{form.name.trim()}1、{count > 2 ? '…、' : ''}{form.name.trim()}{count}</p>}
     {message && <p role="status" className="text-sm text-amber-800">{message}</p>}
     {saved.length > 0 && <details><summary>恢复本机宾客草稿（{saved.length}）</summary>{saved.map(draft => <button key={draft.id} disabled={busy || !ready} onClick={() => void recover(draft)} className="block p-2 text-left">{draft.name || '未命名宾客'} · {new Date(draft.updatedAt).toLocaleString('zh-CN')}</button>)}</details>}
   </div>

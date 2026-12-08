@@ -48,8 +48,8 @@
   .planner-stay-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:8px}
   .planner-stay-stats[aria-label="住宿待办"]{grid-template-columns:repeat(3,minmax(0,1fr))}
   .planner-stay .planner-stat{padding:6px;min-width:0;border-radius:8px}
-  .planner-stay .planner-stat>div:first-child{font-size:20px;line-height:1.3}
-  .planner-stay .planner-stat>div:nth-child(2){font-size:11px;line-height:1.4}
+  .planner-stay .planner-stat>:first-child{font-size:20px;line-height:1.3}
+  .planner-stay .planner-stat>:nth-child(2){font-size:11px;line-height:1.4}
 }
 
 @media(min-width:768px){.planner-editor:not(.planner-editor-modal){position:static;width:100%;max-height:none;border:0;border-radius:0;box-shadow:none;background:transparent;margin:0;overflow:visible}.planner-editor:not(.planner-editor-modal)>section{padding:16px;border:1px solid var(--planner-line)}}

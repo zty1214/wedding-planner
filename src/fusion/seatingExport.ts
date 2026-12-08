@@ -1,13 +1,13 @@
 import { DEFAULT_MAIN_STAGE } from '../utils/stageGeometry.ts'
 import type { ExportSnapshot } from './repository.ts'
-import type { Guest } from '../types/index.ts'
+import { guestViews } from './households.ts'
 import { TABLE_PRESETS } from '../types/index.ts'
 
 /** Geometry and labels are derived once from the same frozen export snapshot. */
 export function seatingExportModel(value: ExportSnapshot) {
   const core = structuredClone(value.snapshot.data)
   const tables = core.tableOrder.map(id => core.tables[id])
-  const guests: Guest[] = core.guestOrder.map(id => ({ ...core.guests[id], status: core.guests[id].attendance === 'confirmed' ? 'confirmed' : core.guests[id].tableId ? 'assigned' : 'unassigned' }))
+  const guests = guestViews(core)
   const width = 1200, height = 800
   const mainStagePos = core.config.mainStagePos ?? DEFAULT_MAIN_STAGE
   let minX = mainStagePos.x - 140, maxX = mainStagePos.x + 140, minY = mainStagePos.y, maxY = mainStagePos.y + 60

@@ -173,3 +173,47 @@ test('household status updates every member atomically and the whole lodging cha
   const restored = await read()
   for (const id of ['a', 'b']) assert.deepEqual(restored.guests[id], { ...ready.guests[id], revision: 4 })
 })
+
+test('deleting a household member renumbers people atomically, keeps their arrangements and supports restoration', async () => {
+  const core = emptyCore()
+  core.config.stayDates = ['2027-01-02']
+  core.tables.t = { id: 't', revision: 0, label: '亲友桌', seats: 8, x: 2, y: 4, rotation: 0 }
+  core.tableOrder = ['t']
+  core.rooms.r = { id: 'r', label: '标间', type: '标间', revision: 0, notes: '' }
+  core.roomOrder = ['r']
+  for (const [i, id] of ['a', 'b', 'c'].entries()) {
+    core.guests[id] = { ...newGuest(id, '李2' + (i + 1), '朋友'), household: { id: 'family', name: '李2' },
+      tableId: 't', seatIndex: i, attendance: 'confirmed', roomId: 'r', stayDates: ['2027-01-02'], stayNeed: 'needed' }
+  }
+  core.guestOrder = ['c', 'b', 'a']
+  const { store, read, command } = setup(core)
+  const recycle = recycleService(store)
+  const remove = (id: string, revs: Record<string, number>) => command('guest.delete', { id, householdId: 'family' }, revs)
+  const drop = remove('b', { 'guest:a': 0, 'guest:b': 0, 'guest:c': 0 })
+  await assert.rejects(recycle.execute(remove('b', { 'guest:b': 0 }), 'collab'), { code: 'CONFLICT' })
+  assert.deepEqual(await read(), core)
+  const receipt = await recycle.execute(drop, 'collab')
+  assert.deepEqual(await recycle.execute(drop, 'collab'), receipt)
+  const two = await read()
+  assert.deepEqual(two.guests.c, { ...core.guests.c, name: '李22', revision: 1 })
+  assert.deepEqual(two.guests.a, core.guests.a)
+  await recycle.execute(command('recycle.restore', { id: drop.operationId }, { 'guest:c': 1 }), 'collab')
+  const restored = await read()
+  assert.deepEqual(restored.guestOrder, core.guestOrder)
+  assert.deepEqual(restored.guests.c, { ...core.guests.c, revision: 2 })
+  assert.deepEqual(restored.guests.b, { ...core.guests.b, revision: 1 })
+  await recycle.execute(remove('b', { 'guest:a': 0, 'guest:b': 1, 'guest:c': 2 }), 'collab')
+  await recycle.execute(remove('a', { 'guest:a': 0, 'guest:c': 3 }), 'collab')
+  assert.deepEqual((await read()).guests.c, { ...core.guests.c, name: '李2', revision: 4 })
+})
+
+test('a merged household keeps a personally entered name after deleting the other member', async () => {
+  const core = emptyCore()
+  for (const [id, name] of [['a', '甲'], ['b', '乙']]) {
+    core.guests[id] = { ...newGuest(id, name, '家人'), household: { id: 'h', name: '甲乙一家' } }
+  }
+  core.guestOrder = ['a', 'b']
+  const { store, read, command } = setup(core)
+  await recycleService(store).execute(command('guest.delete', { id: 'a', householdId: 'h' }, { 'guest:a': 0, 'guest:b': 0 }), 'collab')
+  assert.deepEqual((await read()).guests.b, core.guests.b)
+})
