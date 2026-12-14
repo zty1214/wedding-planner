@@ -2,12 +2,22 @@ import { usePendingInputGuard } from './PendingInputGuard'
 import { householdMembers, singleMemberName } from './households'
 import { MAX_GUEST_ROWS } from './guestRoster'
 import { handoffForm } from './formHandoff'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { RepositoryContext } from './RepositoryContext'
 import { openGuestDraftVault, guestDraftCommand } from './guestDrafts'
 import type { GuestDraft, GuestDraftVault } from './guestDrafts'
 
-export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, focusOnOpen = false }: { focusOnOpen?: boolean; groups: string[]; onAddGroup(): void; guestId?: string; onClose?(): void }) {
+type Props = {
+  groups: string[]
+  onAddGroup?: () => void
+  guestId?: string
+  onClose?: () => void
+  focusOnOpen?: boolean
+  initialName?: string
+  seating?: { tableId: string; seats: number[] }
+}
+
+export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, focusOnOpen = false, initialName, seating }: Props) {
   const repo = useContext(RepositoryContext)!
   const input = useRef<HTMLInputElement>(null)
   const submission = useRef<Promise<void> | null>(null)
@@ -64,6 +74,12 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
       } catch { failed.current = true; setMessage('本机保存失败，输入仍在此处；请复制留存，不要关闭或刷新。') }
     })
   }
+  const prefill = useEffectEvent((name: string) => {
+    if (!active.current) change({ name })
+  })
+  useEffect(() => {
+    if (ready && initialName) prefill(initialName)
+  }, [ready, initialName])
   async function recover(draft?: GuestDraft) {
     if (submitting.current) return
     submitting.current = true; setBusy(true)
@@ -85,7 +101,8 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
   }
   const editing = active.current ? active.current.guestRevision !== undefined : !!guestId
   const count = Number(form.count)
-  const valid = !!form.name.trim() && (editing || (Number.isSafeInteger(count) && count >= 1 && count <= MAX_GUEST_ROWS))
+  const insufficient = seating && !editing && !active.current?.handoff && count > seating.seats.length
+  const valid = !insufficient && !!form.name.trim() && (editing || (Number.isSafeInteger(count) && count >= 1 && count <= MAX_GUEST_ROWS))
   async function submitDraft() {
     if (!ready || submitting.current || !valid) return
     submitting.current = true; setBusy(true)
@@ -94,7 +111,18 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
       const draft = active.current, snapshot = repo.getSnapshot().snapshot
       if (failed.current || !draft || !snapshot) return
       if (!draft.handoff && (await repo.readDrafts()).some(item => ['guest.add', 'guest.update'].includes(item.command.type) && (item.command.payload as { id?: string })?.id === draft.entityId)) { setMessage('这份草稿已有待确认请求，请先处理本机命令草稿。'); return }
-      const handed = await handoffForm(draft, repo, () => guestDraftCommand(draft, snapshot),
+      let request = draft
+      if (seating && !draft.handoff && !editing) {
+        const table = snapshot.data.tables[seating.tableId]
+        const seats = seating.seats.slice(0, count)
+        if (!table || seats.length !== count || Object.values(snapshot.data.guests).some(g =>
+          g.tableId === table.id && g.seatIndex !== null && seats.includes(g.seatIndex))) {
+          setMessage('座位已变化，请重新选座。')
+          return
+        }
+        request = { ...draft, seating: { tableId: table.id, seats, revision: table.revision } }
+      }
+      const handed = await handoffForm(request, repo, () => guestDraftCommand(request, snapshot),
         (value, expected) => vault.current!.save(value, expected), value => { active.current = value }, 'local')
       if (!handed) { setMessage('尚未完成交接，原提交已冻结在本机；可点击核对原提交重试。'); return }
       try { await vault.current!.remove(handed) } catch { setMessage('请求已交接，但表单清理失败。请点击核对原提交；不会重复添加。'); return }
@@ -130,12 +158,15 @@ export default function FusionGuestForm({ groups, onAddGroup, guestId, onClose, 
       <label className="grid gap-1 text-sm">{!editing && count > 1 ? '首位成员电话（选填）' : '电话（选填）'}
         <input aria-label="宾客电话" placeholder="手机号（选填）" disabled={!ready || busy || !!active.current?.handoff} value={form.phone} onChange={e => change({ phone: e.target.value })} className="border rounded px-3 py-2" />
       </label>
-      <button type="submit" disabled={!ready || busy || !valid} className="bg-rose-500 text-white rounded px-3 py-2">{active.current?.handoff ? '核对原提交' : editing ? '保存修改' : '添加'}</button>
-      <button type="button" disabled={busy} onClick={onAddGroup}>添加自定义类别</button>
-      {onClose ? <button type="button" data-editor-close disabled={busy} onClick={() => void close()}>保留草稿并关闭编辑</button> : <button type="button" disabled={!ready || busy} onClick={() => void recover()}>保留草稿，填写下一户</button>}
+      <button type="submit" disabled={!ready || busy || !valid} className="bg-rose-500 text-white rounded px-3 py-2">{active.current?.handoff ? '核对原提交' : editing ? '保存修改' : seating ? '添加并入座' : '添加'}</button>
+      {onAddGroup && <button type="button" disabled={busy} onClick={onAddGroup}>添加自定义类别</button>}
+      {onClose ? <button type="button" data-editor-close disabled={busy} onClick={() => void close()}>{onAddGroup ? '保留草稿并关闭编辑' : '取消'}</button> : <button type="button" disabled={!ready || busy} onClick={() => void recover()}>保留草稿，填写下一户</button>}
     </form>
+    {insufficient && <p role="alert">本桌只剩 {seating.seats.length} 个空位，请调整人数或换桌。</p>}
+    {seating && !editing && !active.current?.handoff && count > 0 && !insufficient &&
+      <p className="text-xs text-gray-500">入座安排 · 第 {seating.seats.slice(0, count).map(i => i + 1).join('、')} 座</p>}
     {!editing && valid && count > 1 && <p className="text-xs text-gray-500">成员姓名：{form.name.trim()}1、{count > 2 ? '…、' : ''}{form.name.trim()}{count}</p>}
     {message && <p role="status" className="text-sm text-amber-800">{message}</p>}
-    {saved.length > 0 && <details><summary>恢复本机宾客草稿（{saved.length}）</summary>{saved.map(draft => <button key={draft.id} disabled={busy || !ready} onClick={() => void recover(draft)} className="block p-2 text-left">{draft.name || '未命名宾客'} · {new Date(draft.updatedAt).toLocaleString('zh-CN')}</button>)}</details>}
+    {onAddGroup && saved.length > 0 && <details><summary>恢复本机宾客草稿（{saved.length}）</summary>{saved.map(draft => <button key={draft.id} disabled={busy || !ready} onClick={() => void recover(draft)} className="block p-2 text-left">{draft.name || '未命名宾客'} · {new Date(draft.updatedAt).toLocaleString('zh-CN')}</button>)}</details>}
   </div>
 }

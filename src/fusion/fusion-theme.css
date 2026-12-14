@@ -126,3 +126,13 @@
 
 .planner-room-arrangement-search input{width:100%;border:1px solid #d7cbd0;border-radius:10px;outline-offset:-2px;padding:10px 12px}
 .planner-room-arrangement-search input:focus-visible{outline:2px solid #a44861;outline-offset:-2px}
+
+.planner-dialog:has(.guest-arrangement){width:min(490px,calc(100vw - 24px))}
+.planner-dialog .guest-arrangement button[aria-pressed=true]{background:#f8edf0;border-color:#a44861}
+.planner-dialog .guest-arrangement .arrangement-save{background:#a44861;color:white;border-color:#a44861}
+.seat-entry form{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:12px}
+.seat-entry form label{min-width:0}
+.seat-entry form label:nth-child(n+3){grid-column:1/-1}
+.seat-entry form label input,.seat-entry form label select{width:100%;min-width:0}
+@media(min-width:1024px){.planner-zoom[data-panel-open=true]{right:calc(18rem + 1rem)}}
+@media(max-width:1023px){.planner-zoom[data-panel-open=true]{top:6px;bottom:auto}}

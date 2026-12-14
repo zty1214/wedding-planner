@@ -66,13 +66,17 @@ function seatAt(point: Point, tables: Table[]): SeatTarget | null {
 interface Props {
   fixedData?: { tables: Table[]; guests: Guest[]; mainStagePos: { x: number; y: number } | null }
   selectedTableId: string | null
+  targetSeat?: number | null
+  panelOpen?: boolean
   onSelectTable: (id: string | null) => void
+  onEmptySeat?: (tableId: string, index: number) => void
+  onGuestStay?: (id: string) => void
   stageRef: React.RefObject<any>
   viewport: Viewport
   onViewportChange: (v: Viewport) => void
 }
 
-export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef, viewport, onViewportChange, fixedData }: Props) {
+export default function SeatingCanvas({ selectedTableId, targetSeat, panelOpen, onSelectTable, onEmptySeat, onGuestStay, stageRef, viewport, onViewportChange, fixedData }: Props) {
   const live = useWeddingStore()
   const repo = useContext(RepositoryContext)
   const draggedGuest = useRef<Guest | null>(null)
@@ -290,9 +294,12 @@ export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef
               key={table.id}
               table={table}
               isSelected={table.id === selectedTableId}
+              targetSeat={table.id === selectedTableId ? targetSeat : null}
               guests={getTableGuests(table.id)}
               radius={getRadius(table.seats)}
               onSelect={() => onSelectTable(table.id)}
+              onEmptySeat={onEmptySeat}
+              onGuestStay={onGuestStay}
               onSeatDrag={dragSeat}
               onSeatDragStart={guest => { draggedGuest.current = guest; setDragError('') }}
               onDragEnd={async (x, y, node) => {
@@ -336,7 +343,7 @@ export default function SeatingCanvas({ selectedTableId, onSelectTable, stageRef
 
       {dragError && <p role="alert" className="absolute top-2 left-2 right-2 z-20 bg-white text-sm">{dragError}</p>}
       {/* Floating zoom controls */}
-      <div className="planner-zoom absolute bottom-4 right-4 z-20 flex items-center gap-1 bg-white rounded-lg border border-gray-200 shadow-sm px-1.5 py-1">
+      <div data-panel-open={panelOpen} className="planner-zoom absolute bottom-4 right-4 z-20 flex items-center gap-1 bg-white rounded-lg border border-gray-200 shadow-sm px-1.5 py-1">
         <button
           onClick={() => zoomBy(1 / 1.25)}
           className="p-1.5 text-gray-500 hover:text-[#a44861] hover:bg-[#fdf5f7] rounded transition-colors"
@@ -392,17 +399,23 @@ function SeatDragPreview({ ref }: { ref: React.Ref<(drag: SeatDrag | null) => vo
 function TableNode({
   table,
   isSelected,
+  targetSeat,
   guests,
   radius,
   onSelect,
+  onEmptySeat,
+  onGuestStay,
   onSeatDrag,
   onSeatDragStart,
   onDragEnd,
 }: {
   table: Table
   isSelected: boolean
+  targetSeat?: number | null
   guests: Guest[]
   radius: number
+  onEmptySeat?: Props['onEmptySeat']
+  onGuestStay?: Props['onGuestStay']
   onSeatDrag: (e: SeatEvent, end: boolean) => void
   onSeatDragStart: (guest: Guest) => void
   onSelect: () => void
@@ -415,7 +428,7 @@ function TableNode({
       x={table.x}
       y={table.y}
       draggable
-      onClick={onSelect}
+      onClick={e => { if (e.evt.button !== 2) onSelect() }}
       onTap={onSelect}
       onDragEnd={e => { if (e.target === e.currentTarget) onDragEnd(e.target.x(), e.target.y(), e.target) }}
     >
@@ -470,27 +483,47 @@ function TableNode({
         const fillColor = isConfirmed ? COLORS.confirmedFill : isAssigned ? COLORS.assignedFill : COLORS.emptyFill
         const strokeColor = isConfirmed ? COLORS.confirmedStroke : isAssigned ? COLORS.assignedStroke : COLORS.emptyStroke
         const textColor = isConfirmed ? '#ffffff' : isAssigned ? COLORS.assignedText : COLORS.emptyText
-        const name = guest ? seatNameLayout(guest.name) : { text: '空', fontSize: 10 }
+        const highlighted = !guest && targetSeat === i
+        const name = guest ? seatNameLayout(guest.name) : { text: highlighted ? String(i + 1) : '空', fontSize: 10 }
 
         return (
           <Group key={i} {...position} draggable={!!guest} dragBoundFunc={keepSeatPosition}
-            onMouseDown={e => { if (!guest) e.cancelBubble = true }}
+            onContextMenu={e => {
+              if (!guest || !onGuestStay) return
+              e.evt.preventDefault()
+              e.cancelBubble = true
+              onGuestStay(guest.id)
+            }}
+            onClick={e => {
+              if (!guest && onEmptySeat && e.evt.button === 0) {
+                e.cancelBubble = true
+                onEmptySeat(table.id, i)
+              }
+            }}
+            onTap={e => {
+              if (!guest && onEmptySeat) {
+                e.cancelBubble = true
+                onEmptySeat(table.id, i)
+              }
+            }}
+            onMouseDown={e => { if (!guest || e.evt.button === 2) e.cancelBubble = true }}
             onTouchStart={e => { if (!guest) e.cancelBubble = true }}
             onDragStart={e => { e.cancelBubble = true; if (guest) onSeatDragStart(guest) }}
             onDragMove={e => onSeatDrag(e, false)}
             onDragEnd={e => onSeatDrag(e, true)}>
+            {highlighted && <Circle radius={20} stroke="#315d87" strokeWidth={1.5} listening={false} />}
             <Circle
               radius={16}
-              fill={fillColor}
-              stroke={strokeColor}
-              strokeWidth={1.5}
+              fill={highlighted ? '#315d87' : fillColor}
+              stroke={highlighted ? '#315d87' : strokeColor}
+              strokeWidth={highlighted ? 2 : 1.5}
             />
             {/* Text centered: x=-r, y=-r, width=2r, height=2r */}
             <Text
               text={name.text}
               fontSize={name.fontSize}
               fontStyle={guest ? 'bold' : 'normal'}
-              fill={textColor}
+              fill={highlighted ? 'white' : textColor}
               align="center"
               verticalAlign="middle"
               x={-16}

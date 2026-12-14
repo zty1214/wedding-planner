@@ -214,15 +214,28 @@ export function coreHandlers(): Map<string, Handler> {
     })
   })
   const usedHouseholdIds = (c: Core) => new Set(Object.values(c.guests).flatMap(g => g.household ? [g.household.id] : []))
-  add('household.create', (c, p) => {
-    fields(p, ['id', 'name', 'group', 'guestIds'], ['phone'])
+  add('household.create', (c, p, cmd) => {
+    fields(p, ['id', 'name', 'group', 'guestIds'], ['phone', 'seating'])
     const household = { id: id(p.id), name: text(p.name, true).trim() }, group = text(p.group)
     if (usedHouseholdIds(c).has(household.id)) throw new CommandError('CONFLICT')
     const members = ids(p.guestIds)
     const phone = p.phone === undefined ? '' : text(p.phone)
+    let tableId: string | null = null
+    let seats: number[] = []
+    if (p.seating !== undefined) {
+      const seating = record(p.seating)
+      fields(seating, ['tableId', 'seats'])
+      tableId = id(seating.tableId)
+      const table = entity(c.tables, tableId)
+      expected(cmd, `table:${tableId}`, table.revision)
+      if (!Array.isArray(seating.seats) || seating.seats.length !== members.length) return invalid()
+      seats = seating.seats.map(finite)
+      if (new Set(seats).size !== seats.length || seats.some(i => !Number.isSafeInteger(i) || i < 0 || i >= table.seats)) invalid()
+      if (Object.values(c.guests).some(g => g.tableId === tableId && seats.includes(g.seatIndex!))) throw new CommandError('SEAT_OCCUPIED')
+    }
     for (const [index, member] of members.entries()) {
       const name = members.length === 1 ? household.name : household.name + (index + 1)
-      insertGuest(c, { ...newGuest(member, name, group), phone: index === 0 ? phone : '', household })
+      insertGuest(c, { ...newGuest(member, name, group), phone: index === 0 ? phone : '', household, tableId, seatIndex: seats[index] ?? null })
     }
   })
   add('household.merge', (c, p, cmd) => {
@@ -405,14 +418,15 @@ export function coreHandlers(): Map<string, Handler> {
     fields(p, ['id']); const g = guest(c, p, cmd)
     touch(g, () => { g.tableId = null; g.seatIndex = null })
   })
-  add('room.add', (c, p) => {
+  function addRoom(c: Core, p: Record<string, unknown>) {
     fields(p, ['id', 'label', 'type'], ['notes']); const key = id(p.id)
     uniqueRoomLabel(c, text(p.label, true))
     const type = roomType(p.type)
     if (c.retiredIds?.includes('rooms:' + key) || Object.hasOwn(c.rooms, key)) throw new CommandError('CONFLICT')
     c.roomOrder.push(key)
     c.rooms[key] = { id: key, revision: 0, label: text(p.label, true).trim(), type, notes: p.notes === undefined ? '' : text(p.notes) }
-  })
+  }
+  add('room.add', addRoom)
   // One command freezes room nights and all affected guests; no partial assignment.
   add('room.arrange', (c, p, cmd) => {
     fields(p, ['id', 'guestIds', 'dates'])
@@ -435,11 +449,19 @@ export function coreHandlers(): Map<string, Handler> {
   })
   // Frozen older selections retain their original single-room semantics.
   add('room.assignGuests', (c, p, cmd) => {
-    fields(p, ['id', 'guestIds', 'dates'], ['byNight', 'moveConflictingNights'])
+    fields(p, ['id', 'guestIds', 'dates'], ['byNight', 'moveConflictingNights', 'newRoom'])
     if ((p.byNight !== undefined && p.byNight !== true)
       || (p.moveConflictingNights !== undefined && (p.moveConflictingNights !== true || p.byNight !== true))) invalid()
-    const key = id(p.id), room = entity(c.rooms, key), selected = dates(p.dates)
-    expected(cmd, `room:${key}`, room.revision); expected(cmd, 'config', c.config.revision)
+    const key = id(p.id), selected = dates(p.dates)
+    if (p.newRoom !== undefined) {
+      if (p.byNight !== true) invalid()
+      const room = record(p.newRoom)
+      fields(room, ['label', 'type'])
+      addRoom(c, { id: key, ...room })
+    }
+    const room = entity(c.rooms, key)
+    if (p.newRoom === undefined) expected(cmd, `room:${key}`, room.revision)
+    expected(cmd, 'config', c.config.revision)
     if (selected.some(date => !c.config.stayDates.includes(date)) || !Array.isArray(p.guestIds)) invalid()
     const ids = (p.guestIds as unknown[]).map(id)
     if (!ids.length || new Set(ids).size !== ids.length) invalid()

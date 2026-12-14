@@ -217,3 +217,42 @@ test('a merged household keeps a personally entered name after deleting the othe
   await recycleService(store).execute(command('guest.delete', { id: 'a', householdId: 'h' }, { 'guest:a': 0, 'guest:b': 0 }), 'collab')
   assert.deepEqual((await read()).guests.b, core.guests.b)
 })
+
+test('creating and seating a household preserves the requested seat order and rejects occupied seats as one operation', async () => {
+  const core = emptyCore()
+  core.tables.t = { id: 't', label: '亲友桌', seats: 8, revision: 0, x: 0, y: 0, rotation: 0 }
+  core.tableOrder = ['t']
+  const { service, command, read } = setup(core)
+  const create = command('household.create', { id: 'h', name: '家人', group: '亲友', guestIds: ['a', 'b'],
+    seating: { tableId: 't', seats: [7, 0] } }, { 'table:t': 0 })
+  const receipt = await service.execute(create, 'collab')
+  assert.deepEqual(await service.execute(create, 'collab'), receipt)
+  const seated = await read()
+  assert.deepEqual(seated.guestOrder.map(id => [seated.guests[id].name, seated.guests[id].seatIndex]), [['家人1', 7], ['家人2', 0]])
+  const extra = (seats: number[], revision = 0) => command('household.create', { id: 'h2', name: '同学', group: '', guestIds: ['c', 'd'],
+    seating: { tableId: 't', seats } }, { 'table:t': revision })
+  await assert.rejects(service.execute(extra([1, 0]), 'collab'), { code: 'SEAT_OCCUPIED' })
+  await assert.rejects(service.execute(extra([1, 2], 1), 'collab'), { code: 'CONFLICT' })
+  for (const seats of [[1], [1, 1], [1, 8]]) await assert.rejects(service.execute(extra(seats), 'collab'), { code: 'INVALID_INPUT' })
+  assert.deepEqual(await read(), seated)
+})
+
+test('a new room and its guest are saved together, including an explicit move of selected nights only', async () => {
+  const core = emptyCore()
+  core.config.stayDates = ['2027-01-01', '2027-01-02']
+  core.rooms.r = { id: 'r', type: '标间', label: '标间1', notes: '', revision: 0 }
+  core.roomOrder = ['r']
+  core.guests.a = { ...newGuest('a', '甲', '亲友'), roomId: 'r', stayNeed: 'needed', stayDates: [...core.config.stayDates] }
+  core.guestOrder = ['a']
+  const { command, service, read } = setup(core)
+  const payload = { id: 'new', newRoom: { label: '标间2', type: '标间' }, byNight: true, guestIds: ['a'], dates: ['2027-01-02'] }
+  const refs = { config: 0, 'guest:a': 0 }
+  await assert.rejects(service.execute(command('room.assignGuests', payload, refs), 'collab'), { code: 'CONFLICT' })
+  assert.deepEqual(await read(), core)
+  const transfer = command('room.assignGuests', { ...payload, moveConflictingNights: true }, refs)
+  const receipt = await service.execute(transfer, 'collab')
+  assert.deepEqual(await service.execute(transfer, 'collab'), receipt)
+  const updated = await read()
+  assert.deepEqual(updated.roomOrder, ['r', 'new'])
+  assert.deepEqual(guestStays(updated.guests.a), [{ roomId: 'r', dates: ['2027-01-01'] }, { roomId: 'new', dates: ['2027-01-02'] }])
+})

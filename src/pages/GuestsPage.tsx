@@ -3,6 +3,8 @@ import FusionFieldEditor from '../fusion/FusionFieldEditor'
 import FusionGuestForm from '../fusion/FusionGuestForm'
 import FusionDialog from '../fusion/FusionDialog'
 import FusionRosterCard from '../fusion/FusionRosterCard'
+import GuestSeatDialog from '../fusion/GuestSeatDialog'
+import GuestStayDialog from '../fusion/GuestStayDialog'
 import FusionHouseholdMerge from '../fusion/FusionHouseholdMerge'
 import { orderedHouseholdMembers } from '../fusion/households'
 import { guestStays } from '../fusion/guestStays'
@@ -27,6 +29,8 @@ export default function GuestsPage() {
   const formEpoch = repo?.getSnapshot().snapshot?.dataEpoch
   const { guests, tables, rooms, addGuest, mergeHousehold, setHouseholdStatus, updateGuest, removeGuest, addCustomGroup, setGuestStayNeed } = useWeddingStore()
   const fusion = useFusionMode()
+  const [arranging, setArranging] = useState<{ guestId: string; kind: 'seat' | 'stay' } | null>(null)
+  const person = arranging && guests.find(g => g.id === arranging.guestId)
   const [declining, setDeclining] = useState<{ id: string; household: boolean } | null>(null)
   const [savingAttendance, setSavingAttendance] = useState(false)
   const [mergeTarget, setMergeTarget] = useState<string | null>(null)
@@ -141,6 +145,7 @@ export default function GuestsPage() {
     if (confirm(`删除宾客“${guest.name}”？其座位、房间和住宿晚次安排也会一并移除。`)) removeGuest(guest.id)
   }
   const renderMember = (guest: Guest) => <FusionRosterCard key={guest.id} name={guest.name} members={[guest]} tables={tables} rooms={rooms}
+    onSeat={() => setArranging({ guestId: guest.id, kind: 'seat' })} onStay={() => setArranging({ guestId: guest.id, kind: 'stay' })}
     onStatus={patch => requestStatus([guest], patch)} onEdit={() => startEdit(guest.id)} onDelete={() => deleteGuest(guest)} />
 
   const assignedCount = guests.filter((g) => g.tableId).length
@@ -433,6 +438,8 @@ export default function GuestsPage() {
         <GuestRosterImport />
       </div>}
 
+      {person && arranging?.kind === 'seat' && <GuestSeatDialog key={formEpoch} guest={person} onClose={() => setArranging(null)} />}
+      {person && arranging?.kind === 'stay' && <GuestStayDialog key={formEpoch} guest={person} onClose={() => setArranging(null)} />}
       {/* Guest list */}
       <div className={fusion ? 'space-y-2' : 'flex-1 overflow-y-auto space-y-2'}>
         {filtered.length === 0 && (

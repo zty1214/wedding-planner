@@ -1,4 +1,4 @@
-import { BedDouble, Pencil, Trash2 } from 'lucide-react'
+import { BedDouble, Grid2X2, Pencil, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { TRAVEL_LABELS } from '../types'
 import type { Guest, Room, Table } from '../types'
@@ -23,9 +23,10 @@ function StatusSelect<T extends string>({ name, label, value, values, blocked, o
   </label>
 }
 
-export default function FusionRosterCard({ name, members, tables, rooms, onStatus, onEdit, onDelete, expanded, onToggleMembers, children }: {
+export default function FusionRosterCard({ name, members, tables, rooms, onStatus, onEdit, onDelete, onSeat, onStay, expanded, onToggleMembers, children }: {
   name: string; members: Guest[]; tables: Table[]; rooms: Room[]
   onStatus(patch: GuestStatusPatch): void; onEdit(): void; onDelete?(): void
+  onSeat?(): void; onStay?(): void
   expanded?: boolean; onToggleMembers?(): void; children?: ReactNode
 }) {
   const household = !!onToggleMembers
@@ -34,16 +35,29 @@ export default function FusionRosterCard({ name, members, tables, rooms, onStatu
   const tags = [...new Set(members.map(guest => guest.group).filter(Boolean))]
   const tableIds = [...new Set(members.flatMap(guest => guest.tableId ? [guest.tableId] : []))]
   const roomIds = [...new Set(members.flatMap(guest => guestStays(guest).map(stay => stay.roomId)))]
+  const person = members[0]
+  const table = tables.find(t => t.id === person.tableId)
+  const roomNames = roomIds.map(id => rooms.find(room => room.id === id)?.label ?? '已安排住宿').join('、')
   return <article aria-label={title} className="min-w-0 rounded-lg border border-gray-100 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
     <div className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
       <span className="text-sm font-semibold text-gray-800">{title}</span>
       {tags.map(tag => <span key={tag} className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{tag}</span>)}
-      {tableIds.map(id => <span key={id} className="text-xs text-gray-600">{tables.find(table => table.id === id)?.label ?? '已排座'}</span>)}
-      {(!tableIds.length || members.some(guest => !guest.tableId && guest.attendance !== 'declined')) &&
-        <span className="text-xs text-gray-600">{tableIds.length ? '部分未排座' : '未排座'}</span>}
-      {roomIds.map(id => <span key={id} className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#eef3fa] px-2 py-0.5 text-xs text-[#426791]">
-        <BedDouble className="h-3 w-3 shrink-0" />{rooms.find(room => room.id === id)?.label ?? '已安排住宿'}
-      </span>)}
+      {household && <>
+        {tableIds.map(id => <span key={id} className="text-xs text-gray-600">{tables.find(t => t.id === id)?.label}</span>)}
+        {members.some(guest => !guest.tableId && guest.attendance !== 'declined') &&
+          <span className="text-xs text-gray-600">{tableIds.length ? '部分未排座' : '未排座'}</span>}
+        {roomNames && <span className="inline-flex max-w-full items-center gap-1 text-xs text-[#426791]"><BedDouble size={14} />{roomNames}</span>}
+      </>}
+      {!household && <div className="flex flex-wrap gap-2 max-sm:order-last max-sm:w-full">
+        {onSeat && person.attendance !== 'declined' && <button type="button" onClick={onSeat}
+          aria-label={`为${name}安排座位`} className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#f8edf0] px-2 py-1.5 text-xs text-[#87384f] hover:underline max-sm:flex-1">
+          <Grid2X2 size={14} className="shrink-0" />{table && person.seatIndex !== null ? `${table.label} · ${person.seatIndex + 1}座` : '安排座位'}
+        </button>}
+        {onStay && <button type="button" onClick={onStay} aria-label={`为${name}安排住宿`}
+          className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#eef3fa] px-2 py-1.5 text-xs text-[#426791] hover:underline max-sm:flex-1">
+          <BedDouble size={14} className="shrink-0" />{roomNames || '安排住宿'}
+        </button>}
+      </div>}
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {household && <button type="button" aria-expanded={!!expanded} onClick={onToggleMembers}
           className="whitespace-nowrap rounded-md px-2 py-1.5 text-xs text-[#a44861] hover:bg-[#fdf5f7]">{expanded ? '收起成员' : '展开成员'}</button>}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { DragEvent, PointerEvent } from 'react'
-import { GripVertical, X } from 'lucide-react'
+import { BedDouble, GripVertical, X } from 'lucide-react'
 import type { Guest } from '../../types'
 
 type Props = {
@@ -9,9 +9,12 @@ type Props = {
   onInsert: (id: string, index: number) => void | Promise<boolean>
   onConfirm: (id: string, status: string) => void
   onRemove: (id: string) => void
+  onStay?: (id: string) => void
+  onEmpty?: (index: number) => void
+  stayLabel?: (guest: Guest) => string
 }
 
-export default function SeatList({ seats, guests, onInsert, onConfirm, onRemove }: Props) {
+export default function SeatList({ seats, guests, onInsert, onConfirm, onRemove, onStay, onEmpty, stayLabel }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const source = useRef<Guest | null>(null)
   const [gap, setGap] = useState<number | null>(null)
@@ -68,7 +71,7 @@ export default function SeatList({ seats, guests, onInsert, onConfirm, onRemove 
             e.dataTransfer.setData('text/plain', guest.name)
           }}
           onDragEnd={clear}
-          className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm ${guest
+          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-sm ${guest
             ? (confirmed ? 'bg-[#f9e8ed] border-[#f0c4d0] cursor-grab' : 'bg-[#fdf5f7] border-[#f5dde4] cursor-grab')
             : 'bg-gray-50 border-dashed border-gray-200'}`}>
           {guest && <button type="button" aria-label={`调整${guest.name}的座次`} title="拖动调整座次，也可使用上下方向键"
@@ -110,7 +113,14 @@ export default function SeatList({ seats, guests, onInsert, onConfirm, onRemove 
           </button>}
           <span className="text-xs text-gray-400 w-4">{i + 1}</span>
           {guest ? <>
-            <span className={`flex-1 font-medium ${confirmed ? 'text-[#a34d63]' : 'text-gray-700'}`}>{guest.name}</span>
+            <span className={`flex-1 min-w-0 [overflow-wrap:anywhere] font-medium ${confirmed ? 'text-[#a34d63]' : 'text-gray-700'}`}>
+              {guest.name}
+              {stayLabel && guest.roomId && <span className="block text-xs font-normal text-[#426791]">{stayLabel(guest)}</span>}
+            </span>
+            {onStay && <button type="button" className={`px-1 shrink-0 ${guest.roomId ? 'text-[#426791]' : 'text-gray-500'}`}
+              onClick={() => onStay(guest.id)} aria-label={`为${guest.name}安排住宿`} title={stayLabel?.(guest) || '安排住宿'}>
+              <BedDouble size={17} />
+            </button>}
             <button onClick={() => onConfirm(guest.id, guest.status)}
               className={`px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${confirmed ? 'bg-[#d4728a] text-white' : 'bg-gray-100 text-gray-500'}`}>
               {confirmed ? '已确认' : '确认出席'}
@@ -118,7 +128,8 @@ export default function SeatList({ seats, guests, onInsert, onConfirm, onRemove 
             <button onClick={() => onRemove(guest.id)} className="text-gray-400 hover:text-red-500 shrink-0" title="移除">
               <X className="w-3.5 h-3.5" />
             </button>
-          </> : <span className="text-gray-300">空</span>}
+          </> : onEmpty ? <button className="text-left flex-1 text-gray-500" aria-label={`安排第${i + 1}座`} onClick={() => onEmpty(i)}>＋ 空位</button>
+            : <span className="text-gray-300">空</span>}
         </div>
       </div>
     })}

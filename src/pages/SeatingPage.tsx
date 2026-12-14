@@ -1,8 +1,11 @@
+import GuestStayDialog from '../fusion/GuestStayDialog'
+import FusionGuestForm from '../fusion/FusionGuestForm'
+import { guestStays } from '../fusion/guestStays'
 import FusionFieldEditor from '../fusion/FusionFieldEditor'
 import { RepositoryContext } from '../fusion/RepositoryContext'
 import { useState, useRef, useContext } from 'react'
-import { useWeddingStore } from '../fusion/PageContext'
-import { TABLE_PRESETS } from '../types'
+import { useAllGroups, useWeddingStore } from '../fusion/PageContext'
+import { TABLE_PRESETS, type Guest } from '../types'
 import SeatList from '../components/seating/SeatList'
 import SeatingCanvas from '../components/seating/SeatingCanvas'
 import { Download, Plus, Trash2, X, UserPlus, Pencil, Search } from 'lucide-react'
@@ -11,9 +14,17 @@ import { exportSeatingChart } from '../utils/exportSeatingChart'
 
 export default function SeatingPage() {
   const fusion = useContext(RepositoryContext)
-  const { tables, guests, addTable, removeTable, updateTable, assignGuestToTable, insertSeat, resizeTable, updateGuest, mainStagePos, projectTitle } = useWeddingStore()
+  const groups = useAllGroups()
+  const { tables, guests, rooms, addTable, removeTable, updateTable, assignGuestToTable, insertSeat, resizeTable, updateGuest, mainStagePos, projectTitle } = useWeddingStore()
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null)
   const [showAssign, setShowAssign] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [targetSeat, setTargetSeat] = useState<number | null>(null)
+  const [stayId, setStayId] = useState<string | null>(null)
+  const stayGuest = guests.find(g => g.id === stayId)
+  const panel = useRef<HTMLDivElement>(null)
+  const assignArea = useRef<HTMLDivElement>(null)
   const [editingLabel, setEditingLabel] = useState(false)
   const [labelDraft, setLabelDraft] = useState('')
   const [query, setQuery] = useState('')
@@ -27,16 +38,58 @@ export default function SeatingPage() {
     .sort((a, b) => (a.seatIndex ?? 0) - (b.seatIndex ?? 0))
   const unassignedGuests = guests.filter((g) => !g.tableId && g.attendance !== 'declined')
 
+  const occupied = new Set(tableGuests.map(g => g.seatIndex))
+  const capacity = selectedTable?.seats ?? 0
+  const freeSeats = Array.from({ length: capacity }, (_, i) => (i + (targetSeat ?? 0)) % capacity).filter(i => !occupied.has(i))
+  const targetLost = (!!selectedTableId && !selectedTable) || (targetSeat !== null && freeSeats[0] !== targetSeat)
+  const stayLabel = (guest: Guest) => guestStays(guest).map(stay =>
+    rooms.find(r => r.id === stay.roomId)?.label).filter(Boolean).join('、')
   const search = query.trim().toLocaleLowerCase()
-  const matches = unassignedGuests.filter(g => [g.name, g.group, g.household?.name ?? ''].some(value => value.toLocaleLowerCase().includes(search)))
+  const alreadyListed = search ? guests.filter(g => g.name.trim().toLocaleLowerCase() === search) : []
+  const matches = unassignedGuests.filter(g => [g.name, g.group, g.household?.name ?? '', g.phone ?? ''].some(value => value.toLocaleLowerCase().includes(search)))
 
   function selectTable(id: string | null) {
+    if (adding) {
+      if (id) {
+        setSelectedTableId(id)
+        setTargetSeat(null)
+      }
+      return
+    }
     if (id !== selectedTableId) {
       setQuery('')
+      setTargetSeat(null)
       setShowAssign(false)
+      setAdding(false)
+      panel.current?.scrollTo(0, 0)
       setEditingLabel(false)
     }
     setSelectedTableId(id)
+  }
+
+  function openSeat(tableId: string, index: number) {
+    selectTable(tableId)
+    setTargetSeat(index)
+    if (adding) return
+    setShowAssign(true)
+    setQuery('')
+    setAdding(false)
+    requestAnimationFrame(() => assignArea.current?.scrollIntoView({ block: 'nearest' }))
+  }
+
+  function startAdding(name = '') {
+    if (adding) return
+    setNewName(name)
+    if (selectedTable && !freeSeats.length) selectTable(null)
+    setAdding(true)
+    setShowAssign(false)
+    panel.current?.scrollTo(0, 0)
+  }
+
+  function finishAdding() {
+    setAdding(false)
+    setTargetSeat(null)
+    setQuery('')
   }
 
   const handleAddTable = (seats: number) => {
@@ -108,12 +161,10 @@ export default function SeatingPage() {
 
   const handleAssign = (guestId: string) => {
     if (!selectedTable) return
-    const usedSeats = tableGuests.map((g) => g.seatIndex)
-    const nextSeat = Array.from({ length: selectedTable.seats }, (_, i) => i).find(
-      (i) => !usedSeats.includes(i)
-    )
-    if (nextSeat === undefined) return
-    assignGuestToTable(guestId, selectedTable.id, nextSeat)
+    if (targetLost || !freeSeats.length) return
+    void Promise.resolve(assignGuestToTable(guestId, selectedTable.id, freeSeats[0])).then(saved => {
+      if (saved !== false) setTargetSeat(null)
+    })
   }
 
   const handleUnassign = (guestId: string) => {
@@ -148,6 +199,8 @@ export default function SeatingPage() {
           <option value="">选桌安排 · {tables.length}桌</option>
           {tables.map(table => <option key={table.id} value={table.id}>{table.label} · {guests.filter(g => g.tableId === table.id).length}/{table.seats}人</option>)}
         </select>
+        <button className="shrink-0 px-2 rounded-lg bg-[#a44861] text-white" onClick={() => startAdding()}
+          aria-label="新增宾客"><UserPlus size={18} /></button>
       </div> : (
       <div className="md:hidden shrink-0 bg-white border-b p-2 space-y-2" aria-label="排座工具">
         <div className="flex flex-wrap gap-2">
@@ -164,20 +217,23 @@ export default function SeatingPage() {
       )}
       {/* Left panel */}
       <div className="hidden md:flex w-52 bg-white border-r border-gray-100 p-4 flex-col shrink-0 overflow-y-auto">
-        <h3 className="text-sm font-semibold text-gray-700 mb-3">图形库</h3>
+        {fusion && <button onClick={() => startAdding()} className="mb-5 shrink-0 flex items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium text-white bg-[#a44861] hover:bg-[#87384f]">
+          <UserPlus size={16} /> 新增宾客
+        </button>}
+        <h3 className="text-sm font-semibold text-gray-700 mb-3">添加桌子</h3>
         <div className="space-y-2">
           {TABLE_PRESETS.map((preset) => (
             <button
               key={preset.seats}
               onClick={() => handleAddTable(preset.seats)}
-              className="w-full flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-[#f0c4d0] hover:bg-[#fdf5f7] transition-colors group"
+              className="w-full flex items-center gap-3 p-2 rounded-lg border border-gray-200 hover:border-[#f0c4d0] hover:bg-[#fdf5f7] transition-colors group"
             >
-              <div className="w-10 h-10 rounded-full border-2 border-gray-300 group-hover:border-[#d4728a] flex items-center justify-center text-xs text-gray-500 group-hover:text-[#d4728a] transition-colors">
+              <div className="w-9 h-9 shrink-0 rounded-full border-2 border-gray-300 group-hover:border-[#d4728a] flex items-center justify-center text-xs text-gray-500 group-hover:text-[#d4728a] transition-colors">
                 {preset.seats}人
               </div>
               <div className="text-left">
                 <div className="text-sm font-medium text-gray-700">{preset.label}</div>
-                <div className="text-xs text-gray-400">点击添加到画布</div>
+                <div className="sr-only">点击添加到画布</div>
               </div>
               <Plus className="w-4 h-4 ml-auto text-gray-300 group-hover:text-[#d4728a]" />
             </button>
@@ -214,6 +270,7 @@ export default function SeatingPage() {
           </div>
         </div>
 
+        {fusion && <p className="text-xs text-gray-500 my-4 leading-5">点空位安排宾客，拖动换座。右键宾客可安排住宿。</p>}
         <button
           onClick={handleExport}
           disabled={tables.length === 0}
@@ -226,15 +283,37 @@ export default function SeatingPage() {
       {/* Canvas */}
       <SeatingCanvas
         selectedTableId={selectedTableId}
+        targetSeat={targetSeat}
+        panelOpen={!!selectedTable || adding}
         onSelectTable={selectTable}
+        onEmptySeat={fusion ? openSeat : undefined}
+        onGuestStay={fusion ? setStayId : undefined}
         stageRef={stageRef}
         viewport={viewport}
         onViewportChange={setViewport}
       />
 
       {/* Right panel */}
-      {selectedTable && (
-        <div className="absolute inset-x-0 bottom-0 z-30 max-h-[70%] md:inset-y-0 md:left-auto md:right-0 md:max-h-full md:w-72 bg-white border border-gray-100 p-4 flex flex-col shrink-0 overflow-y-auto shadow-lg md:shadow-none">
+      {fusion && stayGuest && <GuestStayDialog key={stayGuest.id} guest={stayGuest} onClose={() => setStayId(null)} />}
+      {(selectedTable || adding) && (
+        <div ref={panel} className="absolute inset-x-0 bottom-0 z-30 max-h-[70%] md:left-52 lg:inset-y-0 lg:left-auto lg:right-0 lg:max-h-full lg:w-72 bg-white border border-gray-100 p-4 flex flex-col shrink-0 overflow-y-auto shadow-lg lg:shadow-none">
+          {adding && fusion ? <div className="space-y-4">
+            <h3 className="font-semibold">新增一户宾客</h3>
+            <label className="grid gap-1 text-sm">安排到
+              <select value={selectedTableId ?? ''} className="min-w-0 border" onChange={e => {
+                setSelectedTableId(e.target.value || null)
+                setTargetSeat(null)
+              }}>
+                <option value="">仅加入名单，稍后排座</option>
+                {tables.map(t => <option key={t.id} value={t.id}>{t.label} · 余 {t.seats - guests.filter(g => g.tableId === t.id).length} 座</option>)}
+              </select>
+            </label>
+            {targetLost && <p role="alert">原座位已变化，请重新选座。</p>}
+            <div className="seat-entry">
+              <FusionGuestForm key={fusion.getSnapshot().snapshot?.dataEpoch} initialName={newName} groups={groups} focusOnOpen onClose={finishAdding}
+                seating={selectedTableId ? { tableId: selectedTableId, seats: targetLost ? [] : freeSeats } : undefined} />
+            </div>
+          </div> : selectedTable && <>
           {/* Table name - editable */}
           <div className="sticky top-0 z-10 bg-white flex items-center justify-between mb-4 py-1 shrink-0">
             {fusion ? <FusionFieldEditor key={selectedTable.id} kind="table" entityId={selectedTable.id} label="桌名" value={selectedTable.label} /> : editingLabel ? (
@@ -285,24 +364,27 @@ export default function SeatingPage() {
             {selectedTable.seats} 人桌 · 已坐 {tableGuests.length} 人 · 已确认 {tableGuests.filter(g => g.status === 'confirmed').length} 人
           </div>
 
-          {/* Assign button */}
-          <button
-            aria-expanded={showAssign}
-            onClick={() => { setShowAssign(!showAssign); setQuery('') }}
-            disabled={!showAssign && (tableGuests.length >= selectedTable.seats || unassignedGuests.length === 0)}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 border border-[#f0c4d0] text-[#d4728a] rounded-lg text-sm font-medium hover:bg-[#fdf5f7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors mb-3"
-          >
-            <UserPlus className="w-4 h-4" /> {showAssign ? '收起待分配宾客' : '分配宾客'}
-          </button>
-
-          {showAssign && tableGuests.length >= selectedTable.seats && <p role="status" className="text-sm">此桌已满，请选择其他桌子。</p>}
+          <div ref={assignArea} className="flex gap-2 mb-3 shrink-0">
+            <button aria-expanded={showAssign} onClick={() => { setShowAssign(!showAssign); setQuery(''); setTargetSeat(null) }}
+              disabled={!showAssign && (!freeSeats.length || !unassignedGuests.length)}
+              className="flex-1 border border-[#f0c4d0] text-[#a44861] rounded-lg text-sm disabled:opacity-50">
+              {showAssign ? '收起待分配宾客' : '分配宾客'}
+            </button>
+            {fusion && <button onClick={() => startAdding()} disabled={!freeSeats.length} className="px-3 flex items-center gap-1 rounded-lg bg-[#a44861] text-white text-sm disabled:opacity-50">
+              <UserPlus size={15} /> 新增入座
+            </button>}
+          </div>
+          {showAssign && !freeSeats.length && <p role="status" className="text-sm">此桌已满，请选择其他桌子。</p>}
+          {showAssign && targetSeat !== null && <p className="mb-2 text-sm text-[#87384f]" role="status">
+            {targetLost ? '该座位已变化，请重新选座。' : `正在安排第 ${targetSeat + 1} 座`}
+          </p>}
           {/* Unassigned list */}
-          {showAssign && tableGuests.length < selectedTable.seats && (
+          {showAssign && !targetLost && freeSeats.length > 0 && unassignedGuests.length > 0 && (
             <div className="shrink-0 mb-3">
               <label className="flex items-center gap-2 rounded-lg border border-gray-200 px-2 mb-2">
                 <Search size={15} className="text-gray-400" />
                 <input type="search" autoFocus value={query} onChange={e => setQuery(e.target.value)}
-                  aria-label="搜索待分配宾客" placeholder="搜索姓名、户名或分组" className="min-w-0 flex-1 py-2 text-sm bg-transparent" />
+                  aria-label="搜索待分配宾客" placeholder="姓名、户名、分组或电话" className="min-w-0 flex-1 py-2 text-sm bg-transparent" />
               </label>
               <div className="space-y-1 overflow-y-auto max-h-60">
                 {matches.map((g) => (
@@ -317,15 +399,25 @@ export default function SeatingPage() {
                   </button>
                 ))}
                 {matches.length === 0 && (
-                  <p className="text-xs text-gray-400 py-2">{unassignedGuests.length ? '没有匹配的待分配宾客' : '所有宾客都已分配'}</p>
+                  <div className="text-xs text-gray-500 py-2">
+                    <p>没有匹配的待分配宾客</p>
+                    {alreadyListed.map(g => <p key={g.id} className="mt-1">{g.name} · {g.tableId
+                      ? `${tables.find(t => t.id === g.tableId)?.label} 第 ${(g.seatIndex ?? 0) + 1} 座` : '已登记不出席'}</p>)}
+                    {fusion && search && !alreadyListed.length &&
+                      <button className="text-[#a44861] break-all" onClick={() => startAdding(query.trim())}><Plus size={14} className="inline" /> 新增「{query.trim()}」并入座</button>}
+                  </div>
                 )}
               </div>
             </div>
           )}
-          <p className="text-xs text-gray-500 mb-1">拖到两行之间调整座次</p>
+          {showAssign && !unassignedGuests.length && !!freeSeats.length && <p className="text-sm mb-3">没有待分配宾客，可直接新增入座。</p>}
+          <p className="text-xs text-gray-500 mb-1">拖到行间调序{fusion && ' · 点床位图标安排住宿'}</p>
           <SeatList key={selectedTable.id} seats={selectedTable.seats} guests={tableGuests}
             onInsert={(id, index) => insertSeat(selectedTable.id, id, index)}
+            onStay={fusion ? setStayId : undefined} stayLabel={stayLabel}
+            onEmpty={fusion ? index => openSeat(selectedTable.id, index) : undefined}
             onConfirm={handleToggleConfirm} onRemove={handleUnassign} />
+          </>}
         </div>
       )}
     </div>
