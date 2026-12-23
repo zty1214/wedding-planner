@@ -1,9 +1,11 @@
+import { applyBudget, validateBudget } from './budgetHandlers.ts'
+import type { Budget } from '../../src/fusion/budget.ts'
 import { insertedSeats, resizedSeats } from '../../src/fusion/seatOrder.ts'
 import type { Core, CoreGuest, CoreRoom } from '../../src/fusion/core.ts'
 import { adjacentEmptySeats, checkedHouseholdMembers, householdMembers, memberNumber, newGuest, singleMemberName } from '../../src/fusion/households.ts'
 import { guestStays, setDatesInRoom, stayInRoom, writeGuestStays } from '../../src/fusion/guestStays.ts'
 import { MAX_GUEST_ROWS } from '../../src/fusion/guestRoster.ts'
-import { FUSION_ROOM_TYPES, TRAVEL_LABELS } from '../../src/types/index.ts'
+import { FAMILY_BEDS, FUSION_ROOM_TYPES, TRAVEL_LABELS } from '../../src/types/index.ts'
 import type { RoomType, TravelMode } from '../../src/types/index.ts'
 import { canonicalJson, CommandError, HOUSEHOLD_RECONCILE } from '../../src/fusion/protocol.ts'
 import type { Command, Json } from '../../src/fusion/protocol.ts'
@@ -35,6 +37,15 @@ function ids(v: unknown, max = MAX_GUEST_ROWS): string[] {
 function roomType(v: unknown): RoomType {
   if (!FUSION_ROOM_TYPES.includes(v as RoomType)) return invalid()
   return v as RoomType
+}
+function setBeds(room: CoreRoom, beds: unknown) {
+  if (room.type !== '亲子房') {
+    if (beds !== undefined) invalid()
+    delete room.familyBeds
+  } else {
+    if (beds !== undefined && (typeof beds !== 'string' || !Object.hasOwn(FAMILY_BEDS, beds))) invalid()
+    room.familyBeds = (beds as CoreRoom['familyBeds']) ?? room.familyBeds ?? 'mixed'
+  }
 }
 function travel(v: unknown): TravelMode {
   if (typeof v !== 'string' || !Object.hasOwn(TRAVEL_LABELS, v)) return invalid()
@@ -100,6 +111,7 @@ export function assertCore(value: unknown): asserts value is Core {
   const revision = (v: unknown) => { if (!Number.isSafeInteger(v) || Number(v) < 0 || Number(v) >= Number.MAX_SAFE_INTEGER) invalid() }
   const strings = (v: unknown) => { if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) invalid() }
   revision(config.revision); text(config.title); strings(config.customGroups)
+  if (c.budget !== undefined) validateBudget(record(c.budget) as Budget)
   if (canonicalJson(dates(config.stayDates)) !== canonicalJson(config.stayDates)) invalid()
   const configuredDates = config.stayDates as string[]
   if (config.twinGiftDate !== undefined && config.twinGiftDate !== null
@@ -115,6 +127,7 @@ export function assertCore(value: unknown): asserts value is Core {
     const r = record(value); if (id(r.id) !== key) invalid()
     revision(r.revision); text(r.label); text(r.notes)
     roomType(r.type)
+    if (r.familyBeds !== undefined && (r.type !== '亲子房' || typeof r.familyBeds !== 'string' || !Object.hasOwn(FAMILY_BEDS, r.familyBeds))) invalid()
     if (r.reservedGuestIds !== undefined) {
       if (r.type !== '套房') invalid()
       reservedGuests.set(key, ids(r.reservedGuestIds, 2))
@@ -189,6 +202,7 @@ export function coreHandlers(): Map<string, Handler> {
     expected(cmd, `guest:${key}`, g.revision)
     return g
   }
+  for (const type of ['budget.categories', 'budget.add', 'budget.update', 'budget.delete', 'budget.payment', 'budget.removePayment']) add(type, applyBudget)
   add('guest.add', (c, p) => {
     fields(p, ['id', 'name', 'group'], ['phone', 'notes'])
     const g = newGuest(id(p.id), text(p.name, true), text(p.group))
@@ -366,12 +380,13 @@ export function coreHandlers(): Map<string, Handler> {
   })
   add('room.update', (c, p, cmd) => {
     fields(p, ['id', 'patch']); const key = id(p.id), r = entity(c.rooms, key), patch = record(p.patch)
-    fields(patch, [], ['label', 'notes', 'type', 'reservedGuestIds']); expected(cmd, `room:${key}`, r.revision)
+    fields(patch, [], ['label', 'notes', 'type', 'reservedGuestIds', 'familyBeds']); expected(cmd, `room:${key}`, r.revision)
     if (patch.label !== undefined) uniqueRoomLabel(c, text(patch.label, true), key)
     touch(r, () => {
       if (patch.label !== undefined) r.label = text(patch.label, true).trim()
       if (patch.notes !== undefined) r.notes = text(patch.notes)
       if (patch.type !== undefined) r.type = roomType(patch.type)
+      if (patch.type !== undefined || patch.familyBeds !== undefined) setBeds(r, patch.familyBeds)
       if (patch.reservedGuestIds !== undefined && r.type !== '套房') invalid()
       if (r.type !== '套房' || patch.reservedGuestIds === null) delete r.reservedGuestIds
       else if (patch.reservedGuestIds !== undefined) {
@@ -419,12 +434,13 @@ export function coreHandlers(): Map<string, Handler> {
     touch(g, () => { g.tableId = null; g.seatIndex = null })
   })
   function addRoom(c: Core, p: Record<string, unknown>) {
-    fields(p, ['id', 'label', 'type'], ['notes']); const key = id(p.id)
+    fields(p, ['id', 'label', 'type'], ['notes', 'familyBeds']); const key = id(p.id)
     uniqueRoomLabel(c, text(p.label, true))
     const type = roomType(p.type)
     if (c.retiredIds?.includes('rooms:' + key) || Object.hasOwn(c.rooms, key)) throw new CommandError('CONFLICT')
     c.roomOrder.push(key)
     c.rooms[key] = { id: key, revision: 0, label: text(p.label, true).trim(), type, notes: p.notes === undefined ? '' : text(p.notes) }
+    setBeds(c.rooms[key], p.familyBeds)
   }
   add('room.add', addRoom)
   // One command freezes room nights and all affected guests; no partial assignment.
@@ -456,7 +472,7 @@ export function coreHandlers(): Map<string, Handler> {
     if (p.newRoom !== undefined) {
       if (p.byNight !== true) invalid()
       const room = record(p.newRoom)
-      fields(room, ['label', 'type'])
+      fields(room, ['label', 'type'], ['familyBeds'])
       addRoom(c, { id: key, ...room })
     }
     const room = entity(c.rooms, key)

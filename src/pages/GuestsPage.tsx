@@ -141,6 +141,15 @@ export default function GuestsPage() {
     }
     void saveStatus(id, !!householdId, patch)
   }
+  function deleteHousehold(id: string, name: string, members: Guest[]) {
+    const snapshot = repo?.getSnapshot().snapshot
+    if (!repo || !snapshot) return
+    const seats = members.filter(g => g.tableId).length
+    const stays = members.filter(g => g.roomId).length
+    if (!confirm(`删除整户“${name}”共 ${members.length} 人？将释放 ${seats} 个座位并移除 ${stays} 人的住宿安排。可在回收站整户恢复。`)) return
+    const revisions = Object.fromEntries(members.map(g => [`guest:${g.id}`, snapshot.data.guests[g.id].revision]))
+    void repo.dispatchLocal('guest.delete', { id, scope: 'household' }, revisions, snapshot.dataEpoch)
+  }
   function deleteGuest(guest: Guest) {
     if (confirm(`删除宾客“${guest.name}”？其座位、房间和住宿晚次安排也会一并移除。`)) removeGuest(guest.id)
   }
@@ -454,6 +463,7 @@ export default function GuestsPage() {
           const expanded = expandedHouseholds.includes(household.id)
           return <FusionRosterCard key={key} name={household.name} members={members} tables={tables} rooms={rooms}
             onStatus={patch => requestStatus(members, patch, household.id)} onEdit={() => setMergeTarget(key)} expanded={expanded}
+            onDelete={() => deleteHousehold(household.id, household.name, members)}
             onToggleMembers={() => setExpandedHouseholds(current => expanded ? current.filter(id => id !== household.id) : [...current, household.id])}>
             {expanded && orderedHouseholdMembers(members).map(renderMember)}
           </FusionRosterCard>

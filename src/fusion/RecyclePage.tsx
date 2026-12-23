@@ -84,7 +84,7 @@ export default function RecyclePage() {
     {!loading && !error && records.map(record => {
       const preview = record.dataEpoch !== state.snapshot?.dataEpoch ? { error: '来自恢复前的项目，仅可查看和导出，不能直接恢复。' } : state.snapshot ? check(state.snapshot.data, record, state.snapshot.notes) : { error: '请先读取项目。' }
       return <article key={`${record.dataEpoch}:${record.id}`} className="bg-white border rounded-xl p-4 space-y-2">
-        <h2 className="font-semibold">{labels[record.type]}：{describe(record)}</h2>
+        <h2 className="font-semibold">{record.type === 'guest.delete' && record.changes.filter(c => c.after === null).length > 1 ? '删除整户' : labels[record.type]}：{describe(record)}</h2>
         <p className="text-sm text-gray-500">删除时间：{new Date(record.createdAt).toLocaleString('zh-CN')}；保留至：{new Date(record.expiresAt).toLocaleString('zh-CN')}</p>
         <details><summary className="cursor-pointer text-sm">查看恢复内容</summary><ul className="text-sm space-y-2 p-3 bg-gray-50">{state.snapshot && details(record, state.snapshot.data).map((text, index) => <li key={index}>{text}</li>)}</ul></details>
         <button className="text-rose-600 text-sm" onClick={() => exportRecord(record)}>导出此记录</button>

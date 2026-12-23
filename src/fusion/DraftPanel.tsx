@@ -5,6 +5,8 @@ import { describePayload, describeCurrent } from './draftDescription'
 import type { ProjectSnapshot, projectRepository } from './repository'
 const states = { prepared: '已保存在本机，尚未发送', result_unknown: '云端结果待确认', conflict: '与当前安排冲突', forbidden: '凭证失效，草稿保留', failed: '操作被拒绝，草稿保留' }
 const names: Record<string, string> = {
+  'budget.categories': '修改费用分类', 'budget.add': '新增费用', 'budget.update': '编辑费用', 'budget.delete': '删除费用',
+  'budget.payment': '登记付款或退款', 'budget.removePayment': '删除流水',
   'household.create': '添加一户宾客', 'household.merge': '合并或编辑一户宾客', 'household.setStatus': '调整整户状态', 'household.setTravel': '设置整户出行方式', 'stayGift.update': '设置赠送标间间夜',
   'guest.add': '新增宾客', 'guest.update': '编辑宾客', 'guest.assign': '安排座位', 'guest.unassign': '移出座位', 'guest.swapSeats': '交换座位',
   'guest.assignRoom': '安排房间', 'guest.setStayDates': '调整晚次', 'guest.setStayNeed': '调整住宿需求', 'guest.clearRoom': '清除房间安排', 'guest.clearStayNeed': '清除住宿需求',

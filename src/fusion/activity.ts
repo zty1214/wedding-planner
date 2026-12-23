@@ -46,7 +46,7 @@ export function describeActivity(c: Pick<Command, 'type' | 'payload'>, before?: 
   else if (type === 'project.update') {
     const p = c.payload as { patch?: Record<string, unknown> }
     category = p?.patch && Object.keys(p.patch).every(k => k === 'mainStagePos') ? 'layout' : 'project'
-  } else if (type === 'version.restore') category = 'project'
+  } else if (type.startsWith('budget.') || type === 'version.restore') category = 'project'
   const change: ActivityChange = c.type.endsWith('.restore') ? 'restored' : category === 'unclassified' ? 'unclassified'
     : (type.endsWith('.add') || type === 'household.create') ? 'added' : /delete|clear|\.remove$/.test(type) ? 'deleted' : 'adjusted'
   const guests = (v?: Json): Record<string, Json> => v && typeof v === 'object' && !Array.isArray(v) && v.schemaVersion === 2 ? v.guests as Record<string, Json> : {}

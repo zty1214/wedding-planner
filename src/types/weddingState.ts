@@ -51,7 +51,7 @@ export interface WeddingState {
   removeTable: (id: string) => void
 
   // Room actions
-  addRoom: (type: RoomType) => void | Promise<string | null>
+  addRoom: (type: RoomType, familyBeds?: Room['familyBeds']) => void | Promise<string | null>
   arrangeRoom?: (roomId: string, guestIds: string[], dates: string[]) => Promise<boolean>
   updateRoom: (id: string, patch: Partial<Room>) => void | Promise<boolean>
   removeRoom: (id: string) => void

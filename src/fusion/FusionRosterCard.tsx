@@ -66,7 +66,7 @@ export default function FusionRosterCard({ name, members, tables, rooms, onStatu
           <Pencil className="h-4 w-4" />
         </button>
         {onDelete && <button type="button" onClick={onDelete} className="rounded-md p-2 text-gray-600 hover:bg-red-50 hover:text-red-600"
-          title="删除" aria-label={`删除 ${name}`}><Trash2 className="h-4 w-4" /></button>}
+          title={household ? '删除整户' : '删除'} aria-label={`删除${household ? '整户' : ''} ${name}`}><Trash2 className="h-4 w-4" /></button>}
       </div>
     </div>
     <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-gray-600 sm:flex sm:flex-wrap sm:items-center sm:gap-3">

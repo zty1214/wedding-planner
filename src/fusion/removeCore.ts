@@ -14,7 +14,7 @@ export function removeCore(core: Core, c: Command): CoreChange[] {
   const key = c.type === 'stayDate.remove' ? 'date' : 'id'
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || typeof payload[key] !== 'string') throw new CommandError('INVALID_INPUT')
   const roomId = c.type === 'guest.clearRoom' ? payload.roomId : undefined
-  const entireHousehold = c.type === 'guest.clearStayNeed' && payload.scope === 'household'
+  const entireHousehold = (c.type === 'guest.clearStayNeed' || c.type === 'guest.delete') && payload.scope === 'household'
   const householdId = c.type === 'guest.delete' ? payload.householdId : undefined
   if (Object.keys(payload).length !== (roomId !== undefined || entireHousehold || householdId !== undefined ? 2 : 1)
     || (householdId !== undefined && typeof householdId !== 'string')
@@ -47,6 +47,15 @@ export function removeCore(core: Core, c: Command): CoreChange[] {
       room.stayDates = room.stayDates!.filter(date => date !== id); room.revision++
       changes.push({ section: 'rooms', id: room.id, before: previous, after: structuredClone(room) })
     }
+  } else if (entireHousehold && c.type === 'guest.delete') {
+    const removed = new Set(checkedHouseholdMembers(core, id, c.expectedRevisions).map(g => g.id))
+    core.guestOrder = core.guestOrder.filter((guestId, position) => {
+      if (!removed.has(guestId)) return true
+      changes.push({ section: 'guests', id: guestId, before: core.guests[guestId], after: null, position })
+      delete core.guests[guestId]
+      return false
+    })
+    core.retiredIds = [...new Set([...(core.retiredIds ?? []), ...Array.from(removed, key => 'guests:' + key)])]
   } else if (c.type === 'guest.delete' || c.type === 'table.deleteWithGuests' || c.type === 'room.deleteWithAssignments') {
     const section = c.type === 'guest.delete' ? 'guests' : c.type === 'table.deleteWithGuests' ? 'tables' : 'rooms'
     const entities = core[section], entity = entities[id]

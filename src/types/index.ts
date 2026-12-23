@@ -32,10 +32,14 @@ export interface Table {
   rotation: number
 }
 
-// 房型：大床房（按 1 间 1 户处理）/ 标间（固定 2 个床位）
-export type RoomType = '大床房' | '标间' | '套房'
+// 亲子房按床型区分每晚建议人数。
+export type RoomType = '大床房' | '标间' | '套房' | '亲子房'
+
+export const FAMILY_BEDS = { mixed: '1.35m + 1.8m', double: '两张 1.5m' } as const
+export type FamilyBeds = keyof typeof FAMILY_BEDS
 
 export interface Room {
+  familyBeds?: FamilyBeds
   id: string
   type: RoomType
   label: string // 项目内唯一房间号
@@ -52,13 +56,22 @@ export interface SharedLink {
 }
 
 export const ROOM_TYPES: RoomType[] = ['大床房', '标间']
-export const FUSION_ROOM_TYPES: RoomType[] = [...ROOM_TYPES, '套房']
+export const FUSION_ROOM_TYPES: RoomType[] = [...ROOM_TYPES, '套房', '亲子房']
 
 // 每种房型建议容纳人数：大床房按户（1-2 人，建议 2），标间固定 2 人
 export const ROOM_CAPACITY: Record<RoomType, number> = {
   大床房: 2,
   标间: 2,
   套房: 2,
+  亲子房: 3,
+}
+
+export function roomCapacity(room: Pick<Room, 'type' | 'familyBeds'>) {
+  return room.type === '亲子房' && room.familyBeds === 'double' ? 4 : ROOM_CAPACITY[room.type]
+}
+
+export function bedLabel(beds: FamilyBeds = 'mixed') {
+  return `${FAMILY_BEDS[beds]} · ${roomCapacity({ type: '亲子房', familyBeds: beds })} 人`
 }
 
 export interface Note {

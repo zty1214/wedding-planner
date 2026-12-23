@@ -26,7 +26,7 @@ const labels: Record<SaveState, string> = {
 type Session = { transport: ProjectTransport; repo: ReturnType<typeof projectRepository>; page: ReturnType<typeof createPageStore> }
 function ProjectView({ session, projectId, notice }: { session: Session; projectId: string; notice: string }) {
   const state = useSyncExternalStore(session.repo.subscribe, session.repo.getSnapshot)
-  const [exportKind, setExportKind] = useState<'guests' | 'rooms' | 'seating' | null>(null)
+  const [exportKind, setExportKind] = useState<'guests' | 'rooms' | 'seating' | 'budget' | null>(null)
   const [showDrafts, setShowDrafts] = useState(false)
   const [showAccess, setShowAccess] = useState(false)
   useEffect(() => refreshSignals(() => session.repo.poll()), [session])

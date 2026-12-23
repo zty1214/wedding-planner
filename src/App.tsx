@@ -7,6 +7,7 @@ import Layout from './components/Layout'
 import GuestsPage from './pages/GuestsPage'
 import SeatingPage from './pages/SeatingPage'
 import AccommodationPage from './pages/AccommodationPage'
+import BudgetPage from './pages/BudgetPage'
 import NotesPage from './pages/NotesPage'
 
 const fusionOnly = import.meta.env.VITE_FUSION_ONLY === 'true'
@@ -20,6 +21,7 @@ function App() {
         <Route path="guests" element={<GuestsPage />} />
         <Route path="seating" element={<SeatingPage />} />
         <Route path="stay" element={<AccommodationPage />} />
+        <Route path="budget" element={<BudgetPage />} />
         <Route path="notes" element={<NotesPage />} />
         <Route path="history" element={<HistoryPage />} />
         <Route path="recycle" element={<RecyclePage />} />

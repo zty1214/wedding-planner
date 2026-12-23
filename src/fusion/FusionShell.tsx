@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
-import { BedDouble, Flower2, Heart, LayoutGrid, MoreHorizontal, NotebookPen, Users, FolderHeart } from 'lucide-react'
+import { Wallet, BedDouble, Flower2, Heart, LayoutGrid, MoreHorizontal, NotebookPen, Users, FolderHeart } from 'lucide-react'
 import './fusion-theme.css'
 
 const navigation = [
   { path: 'guests', label: '宾客名单', icon: Users },
   { path: 'seating', label: '座位安排', icon: LayoutGrid },
   { path: 'stay', label: '住宿安排', icon: BedDouble },
+  { path: 'budget', label: '婚礼预算', icon: Wallet },
   { path: 'notes', label: '备婚笔记', icon: NotebookPen },
 ]
 

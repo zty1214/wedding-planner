@@ -4,10 +4,10 @@ import FusionGuestDates from '../fusion/FusionGuestDates'
 import FusionFieldEditor from '../fusion/FusionFieldEditor'
 import { RepositoryContext } from '../fusion/RepositoryContext'
 import { ExportContext } from '../fusion/ExportContext'
-import { useContext, useEffect, useMemo, useState } from 'react'
-import { BedDouble, Bed, DoorOpen, Plus, Download, Trash2, Search, X, UserPlus, Pencil, CalendarPlus } from 'lucide-react'
+import { Fragment, useContext, useEffect, useMemo, useState } from 'react'
+import { BedDouble, Bed, DoorOpen, Plus, Download, Trash2, Search, X, UserPlus, Pencil, CalendarPlus, Copy } from 'lucide-react'
 import { useWeddingStore, useFusionMode } from '../fusion/PageContext'
-import { FUSION_ROOM_TYPES, ROOM_CAPACITY, type Guest, type Room } from '../types'
+import { FUSION_ROOM_TYPES, roomCapacity, bedLabel, type FamilyBeds, type Guest, type Room } from '../types'
 import { exportRoomsToExcel } from '../utils/exportRooms'
 import { formatNight } from '../utils/date'
 import { guestStays, stayInRoom } from '../fusion/guestStays'
@@ -15,6 +15,56 @@ import { accommodationBilling, accommodationNight, accommodationTodos, roomOccup
 import DatePicker from '../components/DatePicker'
 
 const ALL = '全部'
+
+function NightlyRooms({ nights, selected }: { nights: ReturnType<typeof accommodationBilling>['nights']; selected: string }) {
+  const [copy, setCopy] = useState<{ text: string; manual: boolean } | null>(null)
+  function beds(family: number, four: number) {
+    return [family > four && `${bedLabel('mixed')} × ${family - four} 间`, four > 0 && `${bedLabel('double')} × ${four} 间`].filter(Boolean).join('，')
+  }
+  const report = ['每晚用房', ...nights.map(({ date, twin, king, suite, family, familyFour, total }) =>
+    `${date}  标间 ${twin} 间，大床房 ${king} 间${suite ? `，套房 ${suite} 间` : ''}${family ? `，亲子房 ${family} 间（${beds(family, familyFour)}）` : ''}，共 ${total} 间`
+  )].join('\n')
+  useEffect(() => {
+    if (!copy || copy.manual) return
+    const timer = setTimeout(() => setCopy(null), 2500)
+    return () => clearTimeout(timer)
+  }, [copy])
+  async function copyReport() {
+    try {
+      await navigator.clipboard.writeText(report)
+      setCopy({ text: report, manual: false })
+    } catch { setCopy({ text: report, manual: true }) }
+  }
+  return <div className="w-full min-w-0 space-y-2 border-b border-gray-100 pb-3">
+    <div className="flex items-center justify-between">
+      <h3 className="font-semibold">每晚用房</h3>
+      <button type="button" onClick={copyReport} className="flex items-center gap-1 rounded-lg bg-[#f8edf0] px-3 py-1.5 text-sm text-[#87384f]">
+        <Copy size={15} /><span aria-live="polite">{copy?.text === report && !copy.manual ? '已复制' : '复制给酒店'}</span>
+      </button>
+    </div>
+    {copy?.text === report && copy.manual && <label className="grid gap-1 text-xs">请手动复制以下用房统计
+      <textarea readOnly rows={4} value={report} onFocus={event => event.target.select()} className="w-full border" />
+    </label>}
+    <div className="max-h-48 overflow-auto">
+    <table aria-label="每晚用房" className="w-full text-center tabular-nums text-xs sm:text-sm">
+      <thead className="sticky top-0 bg-[#f8f6f5] text-[#746870]">
+        <tr><th scope="col" className="py-2 pl-1 text-left">入住日期</th>
+          {['标间', '大床房', '套房', '亲子房', '合计'].map(label => <th key={label} scope="col">{label}</th>)}</tr>
+      </thead>
+      <tbody className="divide-y divide-[#eee7ea]">
+        {nights.map(({ date, twin, king, suite, family, familyFour, total }) => <Fragment key={date}>
+          <tr className={selected === date ? 'bg-[#f8edf0]' : ''}>
+            <th scope="row" className="whitespace-nowrap py-2 pl-1 text-left font-medium">{date}</th>
+            <td>{twin}</td><td>{king}</td><td>{suite}</td><td>{family}</td><td className="font-semibold text-[#87384f]">{total} 间</td>
+          </tr>
+          {family > 0 && <tr><td colSpan={6} className="text-left text-xs py-1.5 pl-1 text-[#326a62]">亲子房 · {beds(family, familyFour)}</td></tr>}
+        </Fragment>)}
+      </tbody>
+    </table>
+    </div>
+    <p className="text-xs text-gray-500">含赠送房间，同房多人只计一间。未分房或晚次待定的安排不计入。</p>
+  </div>
+}
 
 export default function AccommodationPage() {
   const fusion = useContext(RepositoryContext)
@@ -52,10 +102,13 @@ export default function AccommodationPage() {
   const [addingDate, setAddingDate] = useState(false)
   const [creatingRoom, setCreatingRoom] = useState(false)
   const [roomMessage, setRoomMessage] = useState('')
-  async function createRoom(type: Room['type']) {
+  const [choosingBeds, setChoosingBeds] = useState(false)
+  async function createRoom(type: Room['type'], beds?: FamilyBeds) {
+    if (type === '亲子房' && !beds) { setChoosingBeds(true); return }
+    setChoosingBeds(false)
     if (creatingRoom) return
     setCreatingRoom(true)
-    try { const id = await addRoom(type); if (typeof id === 'string') { setPickerRoomId(id); setRoomSearch(''); setTypeFilter(ALL); setRoomMessage('新房已保存在本机，取消安排后可在全部日期查看。') } else if (fusion) setRoomMessage('未能创建房间，请核对顶部状态与本机草稿后重试。') } finally { setCreatingRoom(false) }
+    try { const id = await addRoom(type, beds); if (typeof id === 'string') { setPickerRoomId(id); setRoomSearch(''); setTypeFilter(ALL); setRoomMessage('新房已保存在本机，取消安排后可在全部日期查看。') } else if (fusion) setRoomMessage('未能创建房间，请核对顶部状态与本机草稿后重试。') } finally { setCreatingRoom(false) }
   }
 
   const dateFilter = stayDates.includes(selectedDate) ? selectedDate : ALL
@@ -94,7 +147,7 @@ export default function AccommodationPage() {
     const twin = rooms.filter((r) => r.type === '标间').length
     const stayed = guests.filter((g) => g.roomId).length
     const suite = rooms.filter(r => r.type === '套房').length
-    return { king, twin, suite, total: rooms.length, stayed }
+    return { king, twin, suite, family: rooms.filter(r => r.type === '亲子房').length, total: rooms.length, stayed }
   }, [rooms, guests])
 
   const nightStats = useMemo(() => dateFilter === ALL ? null : accommodationNight(rooms, guests, dateFilter), [dateFilter, rooms, guests])
@@ -142,10 +195,10 @@ export default function AccommodationPage() {
             >
               <Plus className="w-4 h-4" /> 添加标间
             </button>
-            {fusion && <button disabled={creatingRoom} onClick={() => void createRoom('套房')}
+            {fusion && FUSION_ROOM_TYPES.filter(t => t === '套房' || t === '亲子房').map(type => <button key={type} disabled={creatingRoom} onClick={() => void createRoom(type)}
               className="flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border border-[#f0c4d0] text-[#d4728a] hover:bg-[#fdf5f7]">
-              <Plus className="w-4 h-4" /> 添加套房
-            </button>}
+              <Plus className="w-4 h-4" /> 添加{type}
+            </button>)}
             <button
               onClick={handleExport}
               disabled={rooms.length === 0}
@@ -156,6 +209,14 @@ export default function AccommodationPage() {
           </div>
         </div>
 
+        {choosingBeds && <FusionDialog label="选择亲子房床型" onClose={() => setChoosingBeds(false)}>
+          <section className="grid gap-3">
+            <h2>选择亲子房床型</h2>
+            <button onClick={() => void createRoom('亲子房', 'mixed')}>{bedLabel('mixed')}</button>
+            <button onClick={() => void createRoom('亲子房', 'double')}>{bedLabel('double')}</button>
+            <button onClick={() => setChoosingBeds(false)}>取消</button>
+          </section>
+        </FusionDialog>}
         {roomMessage && <p role="status" className="mb-3 text-sm">{roomMessage}</p>}
         {/* 筛选栏 */}
         <div className="planner-stay-filters bg-white rounded-xl border border-gray-100 p-3 mb-4 flex flex-col gap-2.5">
@@ -202,24 +263,27 @@ export default function AccommodationPage() {
             <Seg active={typeFilter === '大床房'} onClick={() => setTypeFilter('大床房')}>大床房</Seg>
             <Seg active={typeFilter === '标间'} onClick={() => setTypeFilter('标间')}>标间</Seg>
             {fusion && <Seg active={typeFilter === '套房'} onClick={() => setTypeFilter('套房')}>套房</Seg>}
+            {fusion && <Seg active={typeFilter === '亲子房'} onClick={() => setTypeFilter('亲子房')}>亲子房</Seg>}
           </div>
         </div>
 
         {/* 统计卡片 */}
         {nightStats ? (
-          <div className="flex gap-4 mb-6 flex-wrap">
+          <div className="planner-room-totals flex gap-4 mb-6 flex-wrap">
             <StatCard value={nightStats.king} label="大床房·当晚" color="#d4728a" />
             <StatCard value={nightStats.twin} label="标间·当晚" color="#7c9ec9" />
             {fusion && <StatCard value={nightStats.suite} label="套房·当晚" color="#b07cc6" />}
+            {fusion && <StatCard value={nightStats.family} label="亲子房·当晚" color="#408279" />}
             <StatCard value={nightStats.total} label="当晚房间数" color="#5fae8f" />
             <StatCard value={nightStats.people} label={fusion ? "当晚安排人数" : "当晚总人数"} color="#d99a4e" />
             <StatCard value={nightStats.checkIn} label={fusion ? "该晚开始安排人数" : "该晚开始住宿人数"} color="#b07cc6" />
           </div>
         ) : (
-          <div className="flex gap-4 mb-6 flex-wrap">
+          <div className="planner-room-totals flex gap-4 mb-6 flex-wrap">
             <StatCard value={stats.king} label="大床房" color="#d4728a" />
             <StatCard value={stats.twin} label="标间" color="#7c9ec9" />
             {fusion && <StatCard value={stats.suite} label="套房" color="#b07cc6" />}
+            {fusion && <StatCard value={stats.family} label="亲子房" color="#408279" />}
             <StatCard value={stats.total} label={fusion ? "全部房间安排" : "合计房间"} color="#5fae8f" />
             <StatCard value={stats.stayed} label="已安排住宿" color="#d99a4e" />
 
@@ -227,6 +291,7 @@ export default function AccommodationPage() {
         )}
 
         {fusion && setTwinGift && <section aria-label="酒店间夜" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-white p-3 text-sm">
+          {billing.nights.length > 0 && <NightlyRooms nights={billing.nights} selected={dateFilter} />}
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             <span>实订 <strong>{billing.actual}</strong> 间夜</span>
             <span>赠送标间 <strong>{billing.gifted}</strong> 间夜</span>
@@ -271,10 +336,11 @@ export default function AccommodationPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {visibleRooms.map((room) => {
               const occupants = occupantsOf(room)
-              const capacity = ROOM_CAPACITY[room.type]
+              const capacity = roomCapacity(room)
               const roomColors = {
                 大床房: ['from-[#fbeef2]', 'bg-[#d4728a]', 'text-[#d4728a]'],
                 标间: ['from-[#e9f0fa]', 'bg-[#7c9ec9]', 'text-[#426791]'],
+                亲子房: ['from-[#e3f4ef]', 'bg-[#408279]', 'text-[#326a62]'],
                 套房: ['from-[#f3edf8]', 'bg-[#77518b]', 'text-[#77518b]'],
               }[room.type]
               const occupancy = roomOccupancy(room, guests, stayDates)
@@ -315,6 +381,7 @@ export default function AccommodationPage() {
                         }}>
                         {FUSION_ROOM_TYPES.map(type => <option key={type}>{type}</option>)}
                       </select> : <span className={`text-xs ${roomColors[2]}`}>{room.type}</span>}
+
                     </div>
                     <button
                       onClick={() => { if (confirm(`删除 ${room.label}？入住宾客将被移出房间。`)) removeRoom(room.id) }}
@@ -327,6 +394,17 @@ export default function AccommodationPage() {
 
                   <div className="p-4 flex-1 flex flex-col">
 
+                  {fusion && room.type === '亲子房' && <label className="mb-3 text-xs text-[#326a62]">亲子房床型
+                    <select aria-label={room.label + '的床型'} className="block w-full text-xs border"
+                      value={room.familyBeds ?? 'mixed'} onChange={event => {
+                        const familyBeds = event.target.value as FamilyBeds
+                        if (familyBeds === 'mixed' && occupancy.peak > 3 && !confirm('该房间已有晚次超过 3 人，仍要改为 3 人床型吗？')) return
+                        void updateRoom(room.id, { familyBeds })
+                      }}>
+                      <option value="mixed">{bedLabel('mixed')}</option>
+                      <option value="double">{bedLabel('double')}</option>
+                    </select>
+                  </label>}
                   {/* 入住人 */}
                   <div className="flex-1">
                     {occupants.length === 0 ? (

@@ -6,7 +6,7 @@ import SeatingExport from './FrozenSeatingExport'
 import { buildExportWorkbook } from './exportWorkbook'
 import type { ExportSnapshot, projectRepository } from './repository'
 
-export default function ExportPanel({ repo, initialKind, onClose }: { repo: ReturnType<typeof projectRepository>; initialKind: 'guests' | 'rooms' | 'seating'; onClose(): void }) {
+export default function ExportPanel({ repo, initialKind, onClose }: { repo: ReturnType<typeof projectRepository>; initialKind: 'guests' | 'rooms' | 'seating' | 'budget'; onClose(): void }) {
   const state = useSyncExternalStore(repo.subscribe, repo.getSnapshot)
   const [kind, setKind] = useState(initialKind)
   const [value, setValue] = useState<ExportSnapshot | null>(() => { try { return repo.captureExport() } catch { return null } })
@@ -44,7 +44,7 @@ export default function ExportPanel({ repo, initialKind, onClose }: { repo: Retu
       <p>{value.snapshot.data.config.title} · {value.source === 'confirmed' ? '云端已确认' : '本机未同步草稿（已保存到本机队列的操作，不含未提交表单）'} · 核心版本 {value.snapshot.snapshotRevision}</p>
       {value.restoreTarget && <p>待恢复目标：{value.restoreTarget.name}。以下是目标安排，尚未执行恢复；版本号为恢复前核对的版本。</p>}
       <p className="text-xs">取样时间：{new Date(value.capturedAt).toLocaleString('zh-CN')}；{value.snapshot.data.guestOrder.length} 位宾客、{value.snapshot.data.roomOrder.length} 个房间。文件名标注来源及版本，表格属性或座位图侧栏也有标注。</p>
-      <select disabled={!!rendering || capturing} aria-label="导出类型" value={kind} onChange={e => setKind(e.target.value as 'guests' | 'rooms' | 'seating')}><option value="guests">宾客名单</option><option value="rooms">住宿安排</option><option value="seating">座位图 PNG</option></select>
+      <select disabled={!!rendering || capturing} aria-label="导出类型" value={kind} onChange={e => setKind(e.target.value as 'guests' | 'rooms' | 'seating' | 'budget')}><option value="guests">宾客名单</option><option value="rooms">住宿安排</option><option value="budget">婚礼预算</option><option value="seating">座位图 PNG</option></select>
       {kind === 'rooms' && <p className="text-sm">待确认住宿：已分房晚次待定 {pendingDates} 人，需要住宿未分房 {pendingRooms} 人。待确认项另列明细，不计入酒店每晚用房。</p>}
       <button className="ml-4 text-blue-800" disabled={!!rendering || capturing} onClick={download}>{kind === 'seating' ? '生成固定版本座位图' : '下载此固定版本'}</button>
     </>}

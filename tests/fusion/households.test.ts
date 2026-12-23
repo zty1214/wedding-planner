@@ -256,3 +256,31 @@ test('a new room and its guest are saved together, including an explicit move of
   assert.deepEqual(updated.roomOrder, ['r', 'new'])
   assert.deepEqual(guestStays(updated.guests.a), [{ roomId: 'r', dates: ['2027-01-01'] }, { roomId: 'new', dates: ['2027-01-02'] }])
 })
+
+test('deleting a whole household checks every revision and restores order, seats and rooms together', async () => {
+  const core = emptyCore()
+  core.config.stayDates = ['2027-01-01']
+  core.tables.t = { id: 't', label: '亲友桌', seats: 8, revision: 0, x: 0, y: 0, rotation: 0 }
+  core.rooms.r = { id: 'r', type: '亲子房', label: '亲子房1', notes: '', revision: 0 }
+  core.tableOrder = ['t']
+  core.roomOrder = ['r']
+  core.guestOrder = ['b', 'other', 'a']
+  core.guests.other = newGuest('other', '同名', '')
+  for (const [seatIndex, id] of ['a', 'b'].entries()) {
+    core.guests[id] = { ...newGuest(id, '同名' + id, ''), household: { id: 'h', name: '同名' }, tableId: 't', seatIndex,
+      roomId: 'r', stayNeed: 'needed', stayDates: ['2027-01-01'] }
+  }
+  const { store, command, read } = setup(core)
+  const service = recycleService(store)
+  const payload = { id: 'h', scope: 'household' }
+  await assert.rejects(service.execute(command('guest.delete', payload, { 'guest:a': 0 }), 'collab'), { code: 'CONFLICT' })
+  assert.deepEqual(await read(), core)
+  const drop = command('guest.delete', payload, { 'guest:a': 0, 'guest:b': 0 })
+  const receipt = await service.execute(drop, 'collab')
+  assert.deepEqual(await service.execute(drop, 'collab'), receipt)
+  assert.deepEqual((await read()).guestOrder, ['other'])
+  await service.execute(command('recycle.restore', { id: drop.operationId }), 'collab')
+  const restored = await read()
+  assert.deepEqual(restored.guestOrder, core.guestOrder)
+  for (const id of ['a', 'b']) assert.deepEqual(restored.guests[id], { ...core.guests[id], revision: 1 })
+})

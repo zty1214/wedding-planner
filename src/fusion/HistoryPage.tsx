@@ -1,8 +1,9 @@
+import { balance, money, summary } from './budget'
 import PrivateDraftPanel from './PrivateDraftPanel'
 import FusionFieldEditor from './FusionFieldEditor'
 import ActivityCalendar from './ActivityCalendar'
 import { guestStays } from './guestStays'
-import { TRAVEL_LABELS } from '../types'
+import { bedLabel, TRAVEL_LABELS } from '../types'
 import { ATTENDANCE_LABELS } from './guestRoster'
 import { useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import { RepositoryContext } from './RepositoryContext'
@@ -10,13 +11,22 @@ import type { ProjectSnapshot } from './repository'
 import type { Core } from './core'
 import type { ProjectVersion, VersionMeta } from './history'
 function ArrangementPreview({ core, label }: { core: Core; label: string }) {
+  const items = core.budget?.items ?? []
+  const totals = summary(items)
   return <section className="min-w-0 space-y-2">
     <h3 className="font-semibold">{label}</h3>
     <p>标题：{core.config.title}；舞台：{core.config.mainStagePos ? `${core.config.mainStagePos.x}, ${core.config.mainStagePos.y}` : '未设置'}</p>
+    <details>
+      <summary>婚礼预算 · {items.length} 项 · 总金额 {money(totals.total)} · 已付款 {money(totals.paid)} · 待付款 {money(totals.unpaid)} · 待退款 {money(totals.refund)}</summary>
+      {items.map(item => {
+        const b = balance(item)
+        return <p key={item.id}>{item.name} · {b.total === null ? '待报价' : money(b.total)} · 已付款 {money(b.paid)} · {item.payments.length} 笔流水</p>
+      })}
+    </details>
     <p>分组：{core.config.customGroups.join('、') || '无'}；可选晚次：{core.config.stayDates.join('、') || '无'}</p>
     {core.config.twinGiftDate !== undefined && <p>赠送标间 1 间夜 · {core.config.twinGiftDate ?? '日期待定'}</p>}
     <ul className="space-y-1">{core.tableOrder.map(id => { const t = core.tables[id]; return <li key={id}>{t.label}：{t.seats} 座，位置 ({t.x}, {t.y})，旋转 {t.rotation}°</li> })}</ul>
-    <ul className="space-y-1">{core.roomOrder.map(id => { const r = core.rooms[id]; return <li key={id}>{r.label} · {r.type}{r.notes ? ` · ${r.notes}` : ''}</li> })}</ul>
+    <ul className="space-y-1">{core.roomOrder.map(id => { const r = core.rooms[id]; return <li key={id}>{r.label} · {r.type}{r.type === '亲子房' && ' · ' + bedLabel(r.familyBeds)}{r.notes ? ` · ${r.notes}` : ''}</li> })}</ul>
     <div className="overflow-x-auto"><table className="w-full text-sm text-left"><caption className="text-left">逐人安排（同名记录按各自位置列出）</caption>
       <thead><tr><th>宾客</th><th>出席状态</th><th>座位</th><th>住宿</th></tr></thead>
       <tbody>{core.guestOrder.map(id => { const g = core.guests[id]; return <tr key={id} className="border-t">

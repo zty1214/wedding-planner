@@ -5,8 +5,8 @@ import { RepositoryContext } from './RepositoryContext'
 import { useWeddingStore } from './PageContext'
 import { guestStays, stayInRoom } from './guestStays'
 import { nextRoomLabel } from './roomLabel'
-import { FUSION_ROOM_TYPES, ROOM_CAPACITY } from '../types'
-import type { Guest, RoomType } from '../types'
+import { FUSION_ROOM_TYPES, bedLabel, roomCapacity } from '../types'
+import type { FamilyBeds, Guest, RoomType } from '../types'
 import { formatNightCN } from '../utils/date'
 
 export default function GuestStayDialog({ guest, onClose }: { guest: Guest; onClose: () => void }) {
@@ -14,6 +14,7 @@ export default function GuestStayDialog({ guest, onClose }: { guest: Guest; onCl
   const { guests, rooms, stayDates, tables } = useWeddingStore()
   const initial = useRef(repo.getSnapshot().snapshot!)
   const [roomId, setRoomId] = useState(guest.roomId)
+  const [beds, setBeds] = useState<FamilyBeds>('mixed')
   const [newType, setNewType] = useState<RoomType | null>(null)
   const [selected, setSelected] = useState(guest.stayDates)
   const [query, setQuery] = useState('')
@@ -47,7 +48,7 @@ export default function GuestStayDialog({ guest, onClose }: { guest: Guest; onCl
   const elsewhere = (id: string) => rooms.find(r => r.id === id)?.label ?? '其他房间'
   const table = tables.find(t => t.id === guest.tableId)
   const others = room ? occupants(room.id).filter(g => g.id !== guest.id) : []
-  const over = room && selected.some(d => others.filter(g => stayInRoom(g, room.id)?.dates.includes(d)).length >= ROOM_CAPACITY[room.type])
+  const over = room && selected.some(d => others.filter(g => stayInRoom(g, room.id)?.dates.includes(d)).length >= roomCapacity(room))
   const currentDates = room && stayInRoom(guest, room.id)?.dates
   const unchanged = currentDates && currentDates.length === selected.length && currentDates.every(d => selected.includes(d))
 
@@ -83,13 +84,13 @@ export default function GuestStayDialog({ guest, onClose }: { guest: Guest; onCl
       setError('安排已变化，请关闭后重新核对。')
       return
     }
-    if (over && !confirm(`所选晚次会超过${type}建议的 ${ROOM_CAPACITY[type]} 人，仍要安排吗？`)) return
+    if (room && over && !confirm(`所选晚次会超过${type}建议的 ${roomCapacity(room)} 人，仍要安排吗？`)) return
     const revisions: Record<string, number> = { config: snapshot.data.config.revision, [`guest:${guest.id}`]: original.guests[guest.id].revision }
     if (room) revisions[`room:${room.id}`] = original.rooms[room.id].revision
     setBusy(true)
     const ok = await repo.dispatchLocal('room.assignGuests', {
       id: room?.id ?? crypto.randomUUID(), guestIds: [guest.id], dates: selected, byNight: true,
-      ...(newType ? { newRoom: { label, type: newType } } : {}),
+      ...(newType ? { newRoom: { label, type: newType, ...(newType === '亲子房' ? { familyBeds: beds } : {}) } } : {}),
       ...(conflicts.length ? { moveConflictingNights: true } : {}),
     }, revisions, snapshot.dataEpoch)
     if (ok) onClose()
@@ -121,7 +122,7 @@ export default function GuestStayDialog({ guest, onClose }: { guest: Guest; onCl
               return <button key={r.id} type="button" aria-pressed={roomId === r.id} onClick={() => choose(r.id, null)}
                 className="w-full flex items-center gap-3 text-left">
                 <BedDouble size={18} className="shrink-0" />
-                <span className="flex-1 min-w-0">{r.label} · {r.type}
+                <span className="flex-1 min-w-0">{r.label} · {r.type}{r.type === '亲子房' && ' · ' + bedLabel(r.familyBeds)}
                   {priority(r.id) === 1 && <small className="ml-2">同户入住</small>}
                   <span className="block text-xs text-[#746870]">{names.join('、') || '空房'}</span>
                 </span>
@@ -135,6 +136,12 @@ export default function GuestStayDialog({ guest, onClose }: { guest: Guest; onCl
           {FUSION_ROOM_TYPES.map(value => <button type="button" key={value} aria-pressed={newType === value}
             className="flex items-center gap-1 text-sm" onClick={() => choose(null, value)}><Plus size={14} />新建{value}</button>)}
         </div>
+        {newType === '亲子房' && <label className="grid gap-1 text-sm">亲子房床型
+          <select className="border" value={beds} onChange={e => setBeds(e.target.value as FamilyBeds)}>
+            <option value="mixed">{bedLabel('mixed')}</option>
+            <option value="double">{bedLabel('double')}</option>
+          </select>
+        </label>}
         <p className="text-sm font-medium">住宿晚次{label && ` · ${label}`}</p>
         <div className="flex gap-2 flex-wrap">
           {stayDates.map(d => <button type="button" key={d} aria-label={d} aria-pressed={selected.includes(d)}

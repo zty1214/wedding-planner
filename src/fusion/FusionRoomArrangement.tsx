@@ -6,7 +6,7 @@ import { openFieldDraftVault, fieldDraftCommand } from './fieldDrafts'
 import type { FieldDraft, FieldDraftVault } from './fieldDrafts'
 import { guestStays, stayInRoom } from './guestStays'
 import { handoffForm } from './formHandoff'
-import { ROOM_CAPACITY } from '../types'
+import { bedLabel, roomCapacity } from '../types'
 import { formatNight } from '../utils/date'
 import type { Guest, Room } from '../types'
 
@@ -72,7 +72,7 @@ export default function FusionRoomArrangement({ room, guests, dates, initialDate
     const reconciling = !!active.current?.handoff
     if (!ready || submitting.current || (!reconciling && (!count || (!recovered && dateConflicts.length && !moveNights)))) return
     const peak = Math.max(0, ...form.dates.map(date => occupants.filter(guest => stayInRoom(guest, room.id)?.dates.includes(date)).length + count))
-    if (!reconciling && peak > ROOM_CAPACITY[room.type] && !window.confirm(`所选晚次最多安排${peak}人，超过建议${ROOM_CAPACITY[room.type]}人。仍要安排吗？`)) return
+    if (!reconciling && peak > roomCapacity(room) && !window.confirm(`所选晚次最多安排${peak}人，超过建议${roomCapacity(room)}人。仍要安排吗？`)) return
     if (moveNights || !active.current) change(form, moveNights)
     submitting.current = true; setBusy(true)
     try {
@@ -111,7 +111,7 @@ export default function FusionRoomArrangement({ room, guests, dates, initialDate
   const displayedDates = [...new Set([...dates, ...form.dates])].sort()
   const removedDates = form.dates.filter(date => !dates.includes(date))
   return <FusionDialog label="房间住宿安排" onClose={() => void close()}><section className="planner-room-arrangement">
-    <div className="planner-room-arrangement-heading flex items-center justify-between gap-2"><div className="min-w-0"><h2>添加到「{room.label}」</h2><span className="text-xs text-gray-500">已选 {count}/{ROOM_CAPACITY[room.type]}</span></div><button disabled={busy} onClick={() => void close()}>关闭</button></div>
+    <div className="planner-room-arrangement-heading flex items-center justify-between gap-2"><div className="min-w-0"><h2>添加到「{room.label}」</h2><span className="text-xs text-gray-500">{room.type === '亲子房' && bedLabel(room.familyBeds) + ' · '}已选 {count}/{roomCapacity(room)}</span></div><button disabled={busy} onClick={() => void close()}>关闭</button></div>
     {recovered && !frozen && <button disabled={busy} onClick={() => {
       const snapshot = repo.getSnapshot().snapshot
       if (!snapshot) return

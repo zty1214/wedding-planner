@@ -11,8 +11,9 @@ export type CoreGuest = {
   travelMode?: TravelMode
 }
 export type CoreTable = { id: string; revision: number; label: string; seats: number; x: number; y: number; rotation: number }
-export type CoreRoom = { id: string; revision: number; label: string; type: RoomType; notes: string; stayDates?: string[]; reservedGuestIds?: string[] }
+export type CoreRoom = { familyBeds?: import('../types/index.ts').FamilyBeds; id: string; revision: number; label: string; type: RoomType; notes: string; stayDates?: string[]; reservedGuestIds?: string[] }
 export type Core = {
+  budget?: import('./budget.ts').Budget
   retiredIds?: string[]
   schemaVersion: 2
   guestOrder: string[]; tableOrder: string[]; roomOrder: string[]

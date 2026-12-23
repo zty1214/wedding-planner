@@ -1,5 +1,5 @@
 import { guestStays, stayInRoom } from '../fusion/guestStays.ts'
-import { ROOM_CAPACITY } from '../types/index.ts'
+import { roomCapacity } from '../types/index.ts'
 import type { Guest, Room } from '../types/index.ts'
 
 export function roomOccupancy(room: Room, guests: Guest[], dates: string[]) {
@@ -8,7 +8,7 @@ export function roomOccupancy(room: Room, guests: Guest[], dates: string[]) {
   return {
     assigned, nights,
     peak: Math.max(0, ...nights.map(n => n.people)),
-    over: nights.filter(n => n.people > ROOM_CAPACITY[room.type]),
+    over: nights.filter(n => n.people > roomCapacity(room)),
     undated: assigned.filter(g => !stayInRoom(g, room.id)?.dates.length),
   }
 }
@@ -36,7 +36,9 @@ export function accommodationNight(rooms: Room[], guests: Guest[], date: string)
   const king = rooms.filter(r => r.type === '大床房' && used.has(r.id)).length
   const twin = rooms.filter(r => r.type === '标间' && used.has(r.id)).length
   const suite = rooms.filter(r => r.type === '套房' && used.has(r.id)).length
-  return { king, twin, suite, total: king + twin + suite, people, checkIn }
+  const family = rooms.filter(r => r.type === '亲子房' && used.has(r.id)).length
+  const familyFour = rooms.filter(r => r.type === '亲子房' && roomCapacity(r) === 4 && used.has(r.id)).length
+  return { king, twin, suite, family, familyFour, total: king + twin + suite + family, people, checkIn }
 }
 
 export function accommodationBilling(rooms: Room[], guests: Guest[], dates: string[], giftDate?: string | null) {

@@ -1,3 +1,4 @@
+import { bedLabel } from '../types/index.ts'
 import * as XLSX from 'xlsx'
 import type { Guest, Room } from '../types/index.ts'
 import { formatNight } from './date.ts'
@@ -13,7 +14,7 @@ export function buildRoomWorkbook(rooms: Room[], guests: Guest[], stayDates: str
   const dates = [...stayDates].sort((a, b) => a.localeCompare(b))
   const crossYear = new Set(dates.map(date => date.slice(0, 4))).size > 1
   const dateLabel = (date: string) => crossYear ? date : formatNight(date)
-  const typeOrder: Record<string, number> = { 大床房: 0, 标间: 1, 套房: 2 }
+  const typeOrder: Record<string, number> = { 大床房: 0, 标间: 1, 套房: 2, 亲子房: 3 }
 
   const sortedRooms = [...rooms].sort((a, b) => {
     const ta = typeOrder[a.type] ?? 9
@@ -26,9 +27,11 @@ export function buildRoomWorkbook(rooms: Room[], guests: Guest[], stayDates: str
     guests.filter((g) => stayInRoom(g, roomId)?.dates.includes(date))
 
   // ---------- Sheet1 住宿明细（日期矩阵） ----------
-  const detailHeader = ['房间号', '房型', ...dates.map(dateLabel), '备注']
+  const familyRooms = rooms.some(room => room.type === '亲子房')
+  const detailHeader = ['房间号', '房型', ...(familyRooms ? ['床型及人数'] : []), ...dates.map(dateLabel), '备注']
   const detailRows = sortedRooms.map((r) => {
     const row: Record<string, string> = { 房间号: r.label, 房型: r.type }
+    if (familyRooms) row.床型及人数 = r.type === '亲子房' ? bedLabel(r.familyBeds) : ''
     dates.forEach((d) => {
       row[dateLabel(d)] = occupantsOn(r.id, d).map((g) => g.name).join('、')
     })
@@ -39,6 +42,7 @@ export function buildRoomWorkbook(rooms: Room[], guests: Guest[], stayDates: str
   wsDetail['!cols'] = [
     { wch: 12 }, // 房间号
     { wch: 10 }, // 房型
+    ...(familyRooms ? [{ wch: 26 }] : []),
     ...dates.map(() => ({ wch: 18 })), // 日期列
     { wch: 18 }, // 备注
   ]
@@ -48,14 +52,14 @@ export function buildRoomWorkbook(rooms: Room[], guests: Guest[], stayDates: str
   const suites = includePending || rooms.some(room => room.type === '套房')
   const billing = accommodationBilling(rooms, guests, dates, twinGiftDate)
   const scheduledGift = typeof twinGiftDate === 'string'
-  const sumHeader = ['日期', '大床房', '标间', ...(suites ? ['套房'] : []), '合计用房', peopleLabel, ...(scheduledGift ? ['赠送间夜', '计费间夜'] : [])]
-  const sumRows = billing.nights.map(({ date, king, twin, suite, people, total }) => {
+  const sumHeader = ['日期', '大床房', '标间', ...(suites ? ['套房'] : []), ...(familyRooms ? ['亲子房', bedLabel('mixed'), bedLabel('double')] : []), '合计用房', peopleLabel, ...(scheduledGift ? ['赠送间夜', '计费间夜'] : [])]
+  const sumRows = billing.nights.map(({ date, king, twin, suite, family, familyFour, people, total }) => {
     const gifted = scheduledGift && date === twinGiftDate ? billing.gifted : 0
-    return { 日期: dateLabel(date), 大床房: king, 标间: twin, ...(suites ? { 套房: suite } : {}), 合计用房: total, [peopleLabel]: people,
+    return { 日期: dateLabel(date), 大床房: king, 标间: twin, ...(suites ? { 套房: suite } : {}), ...(familyRooms ? { 亲子房: family, [bedLabel('mixed')]: family - familyFour, [bedLabel('double')]: familyFour } : {}), 合计用房: total, [peopleLabel]: people,
       ...(scheduledGift ? { 赠送间夜: gifted, 计费间夜: total - gifted } : {}) }
   })
   const wsSum = XLSX.utils.json_to_sheet(sumRows, { header: sumHeader })
-  wsSum['!cols'] = sumHeader.map((_, index) => ({ wch: index === 0 ? 14 : 12 }))
+  wsSum['!cols'] = sumHeader.map((title, index) => ({ wch: index === 0 ? 14 : title.includes('m') ? 26 : 12 }))
 
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, wsDetail, '住宿明细')

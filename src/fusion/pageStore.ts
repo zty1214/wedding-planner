@@ -90,9 +90,9 @@ export function createPageStore(projectId: string, repo: ReturnType<typeof proje
     resizeTable: (id, seats) => saveLocal('table.resize', { id, seats }, tableRefs(id)),
     updateTable: (id, patch) => saveLocal('table.update', { id, patch: JSON.parse(JSON.stringify(patch)) }, [`table:${id}`]),
     removeTable: id => saveLocal('table.deleteWithGuests', { id }, tableRefs(id)),
-    addRoom: async type => {
+    addRoom: async (type, familyBeds) => {
       const id = crypto.randomUUID(), label = nextRoomLabel(Object.values(current().rooms), type)
-      return await saveLocal('room.add', { id, label, type }) ? id : null
+      return await saveLocal('room.add', { id, label, type, ...(familyBeds ? { familyBeds } : {}) }) ? id : null
     },
     arrangeRoom: (roomId, guestIds, dates) => {
       return send('room.assignGuests', { id: roomId, guestIds, dates, byNight: true }, [`room:${roomId}`, 'config', ...guestIds.map(id => `guest:${id}`)])
