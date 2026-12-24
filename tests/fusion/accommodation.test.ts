@@ -1,3 +1,4 @@
+import { hotelGuestList } from '../../src/utils/hotelGuestList.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
@@ -53,4 +54,26 @@ test('cross-year room exports keep identically numbered days in separate columns
   assert.deepEqual(matrix[0], ['房间号', '房型', ...nights, '备注'])
   assert.equal(matrix[1][2], '去年'); assert.equal(matrix[1][3], '今年')
   assert.deepEqual(XLSX.utils.sheet_to_json<{ 日期: string }>(wb.Sheets['每晚用房']).map(row => row.日期), nights)
+})
+
+test('hotel guest list groups identical periods, separates rooms and excludes private details and undated stays', () => {
+  const nights = ['2027-02-27', '2027-02-28']
+  const rooms: Room[] = [room, { id: 'k', label: '内部编号', type: '大床房', notes: '备注' }, { id: 'f', type: '亲子房', label: '亲子房1', familyBeds: 'mixed' }]
+  const people = [guest('甲', nights, { phone: '01234' }), guest('乙', nights), guest('丙', nights, { roomId: 'k' }),
+    guest('丁', [nights[0]], { roomId: 'f' }), guest('戊', [nights[1]], { roomId: 'f' }), guest('待定', [])]
+  assert.equal(hotelGuestList(rooms, people, nights), [
+    '住宿安排', '', '2月27日 住一晚', '丁（亲子房 · 1.35m + 1.8m）', '',
+    '2月27日、2月28日 住两晚', '甲、乙（标间）；丙（大床）', '', '2月28日 住一晚', '戊（亲子房 · 1.35m + 1.8m）',
+  ].join('\n'))
+  assert.equal(hotelGuestList(rooms, [guest('待定', [])], nights), '')
+})
+
+test('hotel list splits gaps, room transfers and partial roommate overlap, including year boundaries', () => {
+  const [a, b, c, d] = ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-03']
+  const rooms: Room[] = [room, { id: 's', type: '套房', label: '套房1' }]
+  const people = [guest('甲', [a, b], { additionalRoomStays: [{ roomId: 's', dates: [c, d] }] }), guest('乙', [b])]
+  assert.equal(hotelGuestList(rooms, people, [a, b, c, d]), [
+    '住宿安排', '', '2026年12月30日 住一晚', '甲（标间）', '', '2026年12月31日 住一晚', '甲、乙（标间）',
+    '', '2027年1月1日 住一晚', '甲（套房）', '', '2027年1月3日 住一晚', '甲（套房）',
+  ].join('\n'))
 })

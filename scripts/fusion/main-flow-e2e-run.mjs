@@ -481,6 +481,14 @@ try {
     await button('复制给酒店').click()
     await button('已复制').waitFor()
     assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('亲子房 1 间（两张 1.5m · 4 人 × 1 间）'))
+    await button('1.1').click()
+    await button('复制入住名单').click()
+    await button('名单已复制').waitFor()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), [
+      '住宿安排', '', '2026年12月31日、2027年1月1日 住两晚', '虚构甲、虚构乙（标间）', '',
+      '2027年1月1日 住一晚', '虚构亲友1、虚构亲友2（亲子房 · 两张 1.5m）',
+    ].join('\n'))
+    await button('全部').first().click()
     await screenshot('family-counts')
     await page.getByRole('combobox', { name: '添加房间' }).selectOption('亲子房')
     await button('1.35m + 1.8m · 3 人').click()
