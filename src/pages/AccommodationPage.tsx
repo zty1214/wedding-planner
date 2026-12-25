@@ -5,7 +5,7 @@ import FusionFieldEditor from '../fusion/FusionFieldEditor'
 import { RepositoryContext } from '../fusion/RepositoryContext'
 import { ExportContext } from '../fusion/ExportContext'
 import { Fragment, useContext, useEffect, useMemo, useState } from 'react'
-import { BedDouble, Bed, DoorOpen, Plus, Download, Trash2, Search, X, UserPlus, Pencil, CalendarPlus, Copy } from 'lucide-react'
+import { BedDouble, Bed, DoorOpen, Plus, Download, Trash2, Search, X, UserPlus, Pencil, CalendarPlus, Copy, ChevronDown } from 'lucide-react'
 import { useWeddingStore, useFusionMode } from '../fusion/PageContext'
 import { FUSION_ROOM_TYPES, roomCapacity, bedLabel, type FamilyBeds, type Guest, type Room } from '../types'
 import { exportRoomsToExcel } from '../utils/exportRooms'
@@ -19,6 +19,7 @@ const ALL = '全部'
 
 function HotelRooms({ nights, selected, guestList, report: summary }: ReturnType<typeof hotelReports> & { nights: ReturnType<typeof accommodationBilling>['nights']; selected: string }) {
   const report = summary ? '酒店用房统计\n\n' + summary : ''
+  const [expanded, setExpanded] = useState(false)
   const [copy, setCopy] = useState<{ text: string; manual: boolean } | null>(null)
   function beds(family: number, four: number) {
     return [family > four && `${bedLabel('mixed')} × ${family - four} 间`, four > 0 && `${bedLabel('double')} × ${four} 间`].filter(Boolean).join('，')
@@ -36,7 +37,13 @@ function HotelRooms({ nights, selected, guestList, report: summary }: ReturnType
   }
   return <div className="w-full min-w-0 space-y-2 border-b border-gray-100 pb-3">
     <div className="flex flex-wrap items-center gap-1.5">
-      <h3 className="mr-auto font-semibold">酒店用房统计</h3>
+      <h3 className="mr-auto font-semibold">
+        <span className={report ? 'hidden md:inline' : ''}>酒店用房统计</span>
+        {report && <button type="button" className="flex items-center gap-1 text-sm md:hidden" aria-expanded={expanded}
+          aria-controls="hotel-summary" onClick={() => setExpanded(value => !value)}>
+          {expanded ? '收起统计' : '预览统计'}<ChevronDown size={14} className={expanded ? 'rotate-180' : ''} />
+        </button>}
+      </h3>
       <button type="button" disabled={!report} onClick={() => copyReport(report)}
         title={report ? '复制全部日期的连住和单晚用房统计，不含姓名' : '请先分房并选择入住日期'}
         className="disabled:opacity-50 flex items-center gap-1 rounded-lg bg-[#f8edf0] px-2 sm:px-3 py-1.5 text-sm text-[#87384f]">
@@ -48,12 +55,12 @@ function HotelRooms({ nights, selected, guestList, report: summary }: ReturnType
         <Copy size={15} /><span aria-live="polite">{copy?.text === guestList && !copy.manual ? '名单已复制' : '复制入住名单'}</span>
       </button>
     </div>
-    {report && <div className="whitespace-pre-line rounded-lg bg-[#faf8f7] px-3 py-2 text-sm leading-6 tabular-nums">{summary}</div>}
+    {report && <div id="hotel-summary" className={`${expanded ? 'block' : 'hidden'} md:block whitespace-pre-line rounded-lg bg-[#faf8f7] px-3 py-2 text-sm leading-6 tabular-nums`}>{summary}</div>}
     {copy?.manual && (copy.text === report || copy.text === guestList) && <label className="grid gap-1 text-xs">
       请手动复制以下{copy.text === report ? '用房统计' : '入住名单'}
       <textarea readOnly rows={5} value={copy.text} onFocus={event => event.target.select()} className="w-full border" />
     </label>}
-    <h4 className="pt-1 font-semibold">每晚用房</h4>
+    <h4 className="hidden pt-1 font-semibold md:block">每晚用房</h4>
     <div className="max-h-48 overflow-auto">
     <table aria-label="每晚用房" className="w-full text-center tabular-nums text-xs sm:text-sm">
       <thead className="sticky top-0 bg-[#f8f6f5] text-[#746870]">

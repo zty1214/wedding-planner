@@ -66,6 +66,13 @@ try {
 
  await page.locator('.planner-stay').evaluate(el=>{el.scrollTop=0})
  report.results.mobile=await page.getByLabel('房号',{exact:true}).first().evaluate(e=>({firstRoomTop:e.getBoundingClientRect().top,visualHeight:visualViewport.height,overflow:document.documentElement.scrollWidth>innerWidth}));assert.ok(report.results.mobile.firstRoomTop>=0&&report.results.mobile.firstRoomTop<report.results.mobile.visualHeight);assert.equal(report.results.mobile.overflow,false)
+ const preview=page.locator('#hotel-summary')
+ assert.equal(await preview.isVisible(),false)
+ await page.getByRole('button',{name:'预览统计',exact:true}).click()
+ await preview.waitFor()
+ assert.match(await preview.innerText(),/【连住】/)
+ await page.getByRole('button',{name:'收起统计',exact:true}).click()
+ await preview.waitFor({state:'hidden'})
  // An empty canceled room is retained, without assigning anyone or silently choosing dates.
  await page.getByRole('combobox',{name:'添加房间',exact:true}).selectOption('标间');await dialog.waitFor();await dialog.getByRole('button',{name:'关闭',exact:true}).click();await dialog.waitFor({state:'hidden'});await page.locator('.planner-sync[data-state="synced"]').waitFor()
  const canceledState=await read(),canceledCore=canceledState.current?.data??canceledState.data??canceledState,canceled=Object.values(canceledCore.rooms).find(r=>r.label==='标间31');assert.ok(canceled);assert.equal(canceled.stayDates,undefined);assert.equal(Object.values(canceledCore.guests).some(g=>g.roomId===canceled.id),false);report.results.cancel={emptyRoomRetained:true,noGuestOrDateAssigned:true}
