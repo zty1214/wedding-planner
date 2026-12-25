@@ -427,9 +427,8 @@ try {
     await button('复制给酒店').click()
     await button('已复制').waitFor()
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), [
-      '每晚用房',
-      '2026-12-31  标间 1 间，大床房 0 间，共 1 间',
-      '2027-01-01  标间 1 间，大床房 1 间，共 2 间',
+      '酒店用房统计', '', '【连住】', '2026年12月31日、2027年1月1日（2晚） 共 1 间', '标间 1 间',
+      '', '【单晚】', '2027年1月1日 共 1 间', '大床房 1 间',
     ].join('\n'))
     await nightly.scrollIntoViewIfNeeded()
     await screenshot('nightly-rooms')
@@ -480,7 +479,7 @@ try {
     await nightly.getByText(/两张 1.5m · 4 人 × 1 间/).waitFor()
     await button('复制给酒店').click()
     await button('已复制').waitFor()
-    assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('亲子房 1 间（两张 1.5m · 4 人 × 1 间）'))
+    assert.ok((await page.evaluate(() => navigator.clipboard.readText())).includes('亲子房（两张 1.5m） 1 间'))
     await button('1.1').click()
     await button('复制入住名单').click()
     await button('名单已复制').waitFor()
@@ -490,6 +489,22 @@ try {
     ].join('\n'))
     await button('全部').first().click()
     await screenshot('family-counts')
+    await night(2027, 1, 2)
+    await sync()
+    for (const name of ['虚构甲', '虚构乙']) {
+      await button(name + '住宿2027-01-02').click()
+      await sync()
+    }
+    await button('虚构乙住宿2026-12-31').click()
+    await sync()
+    await page.reload()
+    await sync()
+    await button('复制入住名单').click()
+    await button('名单已复制').waitFor()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), [
+      '住宿安排', '', '2026年12月31日–2027年1月2日 住三晚', '虚构甲、虚构乙（1.1 入住）（标间）', '',
+      '2027年1月1日 住一晚', '虚构亲友1、虚构亲友2（亲子房 · 两张 1.5m）',
+    ].join('\n'))
     await page.getByRole('combobox', { name: '添加房间' }).selectOption('亲子房')
     await button('1.35m + 1.8m · 3 人').click()
     const dialog = page.getByRole('dialog', { name: '房间住宿安排' })

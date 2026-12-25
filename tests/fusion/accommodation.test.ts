@@ -1,4 +1,4 @@
-import { hotelGuestList } from '../../src/utils/hotelGuestList.ts'
+import { hotelReports } from '../../src/utils/hotelGuestList.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
@@ -61,19 +61,51 @@ test('hotel guest list groups identical periods, separates rooms and excludes pr
   const rooms: Room[] = [room, { id: 'k', label: '内部编号', type: '大床房', notes: '备注' }, { id: 'f', type: '亲子房', label: '亲子房1', familyBeds: 'mixed' }]
   const people = [guest('甲', nights, { phone: '01234' }), guest('乙', nights), guest('丙', nights, { roomId: 'k' }),
     guest('丁', [nights[0]], { roomId: 'f' }), guest('戊', [nights[1]], { roomId: 'f' }), guest('待定', [])]
-  assert.equal(hotelGuestList(rooms, people, nights), [
-    '住宿安排', '', '2月27日 住一晚', '丁（亲子房 · 1.35m + 1.8m）', '',
-    '2月27日、2月28日 住两晚', '甲、乙（标间）；丙（大床）', '', '2月28日 住一晚', '戊（亲子房 · 1.35m + 1.8m）',
+  assert.equal(hotelReports(rooms, people, nights).guestList, [
+    '住宿安排', '', '2月27日、2月28日 住两晚',
+    '甲、乙（标间）；丙（大床）；丁（2.28 退房）、戊（2.28 入住）（亲子房 · 1.35m + 1.8m）',
   ].join('\n'))
-  assert.equal(hotelGuestList(rooms, [guest('待定', [])], nights), '')
+  assert.equal(hotelReports(rooms, [guest('待定', [])], nights).guestList, '')
 })
 
-test('hotel list splits gaps, room transfers and partial roommate overlap, including year boundaries', () => {
+test('hotel list splits gaps and room transfers but preserves partial roommate overlap, including year boundaries', () => {
   const [a, b, c, d] = ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-03']
   const rooms: Room[] = [room, { id: 's', type: '套房', label: '套房1' }]
   const people = [guest('甲', [a, b], { additionalRoomStays: [{ roomId: 's', dates: [c, d] }] }), guest('乙', [b])]
-  assert.equal(hotelGuestList(rooms, people, [a, b, c, d]), [
-    '住宿安排', '', '2026年12月30日 住一晚', '甲（标间）', '', '2026年12月31日 住一晚', '甲、乙（标间）',
+  assert.equal(hotelReports(rooms, people, [a, b, c, d]).guestList, [
+    '住宿安排', '', '2026年12月30日、2026年12月31日 住两晚', '甲、乙（12.31 入住）（标间）',
     '', '2027年1月1日 住一晚', '甲（套房）', '', '2027年1月3日 住一晚', '甲（套房）',
   ].join('\n'))
+})
+
+test('one three-night twin booking includes a second guest arriving on New Year’s Day', () => {
+  const nights = ['2026-12-31', '2027-01-01', '2027-01-02']
+  const people = [guest('乙', nights.slice(1)), guest('甲', nights)]
+  assert.equal(hotelReports([room], people, nights).guestList, [
+    '住宿安排', '', '2026年12月31日–2027年1月2日 住三晚', '甲、乙（1.1 入住）（标间）',
+  ].join('\n'))
+})
+
+test('a gap for one person is marked without splitting the occupied room or merging namesakes', () => {
+  const [a, b, c] = ['2027-01-01', '2027-01-02', '2027-01-03']
+  const people = [guest('a', [a, c], { name: '同名' }), guest('b', [b], { name: '同名' })]
+  assert.equal(hotelReports([room], people, [a, b, c]).guestList, [
+    '住宿安排', '', '1月1日–1月3日 住三晚', '同名（仅住 1.1、1.3）、同名（1.2 入住，1.3 退房）（标间）',
+  ].join('\n'))
+})
+
+test('hotel totals count each continuous room once, splitting empty nights and distinguishing family beds', () => {
+  const [a, b, c, d] = ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04']
+  const rooms: Room[] = [room, { ...room, id: 'r2' }, { ...room, id: 'f', type: '亲子房' },
+    { ...room, id: 'f4', type: '亲子房', familyBeds: 'double' }, { ...room, id: 's', type: '套房' }]
+  const people = [guest('甲', [a, b, d]), guest('乙', [b]), guest('丙', [a, b], { roomId: 'r2' }),
+    guest('丁', [c], { roomId: 'f' }), guest('戊', [c], { roomId: 'f4' }),
+    guest('己', [b, c, d], { roomId: 's' }), guest('待定', []), guest('未分房', [a], { roomId: null })]
+  assert.equal(hotelReports(rooms, people, [d, c, b, a]).report, [
+    '【连住】', '1月1日、1月2日（2晚） 共 2 间', '标间 2 间', '',
+    '1月2日–1月4日（3晚） 共 1 间', '套房 1 间', '',
+    '【单晚】', '1月3日 共 2 间', '亲子房（1.35m + 1.8m） 1 间，亲子房（两张 1.5m） 1 间', '',
+    '1月4日 共 1 间', '标间 1 间',
+  ].join('\n'))
+  assert.equal(hotelReports(rooms, people, []).report, '')
 })

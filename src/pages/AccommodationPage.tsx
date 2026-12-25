@@ -9,7 +9,7 @@ import { BedDouble, Bed, DoorOpen, Plus, Download, Trash2, Search, X, UserPlus, 
 import { useWeddingStore, useFusionMode } from '../fusion/PageContext'
 import { FUSION_ROOM_TYPES, roomCapacity, bedLabel, type FamilyBeds, type Guest, type Room } from '../types'
 import { exportRoomsToExcel } from '../utils/exportRooms'
-import { hotelGuestList } from '../utils/hotelGuestList'
+import { hotelReports } from '../utils/hotelGuestList'
 import { formatNight } from '../utils/date'
 import { guestStays, stayInRoom } from '../fusion/guestStays'
 import { accommodationBilling, accommodationNight, accommodationTodos, roomOccupancy } from '../utils/accommodation'
@@ -17,14 +17,12 @@ import DatePicker from '../components/DatePicker'
 
 const ALL = '全部'
 
-function NightlyRooms({ nights, selected, guestList }: { guestList: string; nights: ReturnType<typeof accommodationBilling>['nights']; selected: string }) {
+function HotelRooms({ nights, selected, guestList, report: summary }: ReturnType<typeof hotelReports> & { nights: ReturnType<typeof accommodationBilling>['nights']; selected: string }) {
+  const report = summary ? '酒店用房统计\n\n' + summary : ''
   const [copy, setCopy] = useState<{ text: string; manual: boolean } | null>(null)
   function beds(family: number, four: number) {
     return [family > four && `${bedLabel('mixed')} × ${family - four} 间`, four > 0 && `${bedLabel('double')} × ${four} 间`].filter(Boolean).join('，')
   }
-  const report = ['每晚用房', ...nights.map(({ date, twin, king, suite, family, familyFour, total }) =>
-    `${date}  标间 ${twin} 间，大床房 ${king} 间${suite ? `，套房 ${suite} 间` : ''}${family ? `，亲子房 ${family} 间（${beds(family, familyFour)}）` : ''}，共 ${total} 间`
-  )].join('\n')
   useEffect(() => {
     if (!copy || copy.manual) return
     const timer = setTimeout(() => setCopy(null), 2500)
@@ -38,8 +36,10 @@ function NightlyRooms({ nights, selected, guestList }: { guestList: string; nigh
   }
   return <div className="w-full min-w-0 space-y-2 border-b border-gray-100 pb-3">
     <div className="flex flex-wrap items-center gap-1.5">
-      <h3 className="mr-auto font-semibold">每晚用房</h3>
-      <button type="button" onClick={() => copyReport(report)} className="flex items-center gap-1 rounded-lg bg-[#f8edf0] px-2 sm:px-3 py-1.5 text-sm text-[#87384f]">
+      <h3 className="mr-auto font-semibold">酒店用房统计</h3>
+      <button type="button" disabled={!report} onClick={() => copyReport(report)}
+        title={report ? '复制全部日期的连住和单晚用房统计，不含姓名' : '请先分房并选择入住日期'}
+        className="disabled:opacity-50 flex items-center gap-1 rounded-lg bg-[#f8edf0] px-2 sm:px-3 py-1.5 text-sm text-[#87384f]">
         <Copy size={15} /><span aria-live="polite">{copy?.text === report && !copy.manual ? '已复制' : '复制给酒店'}</span>
       </button>
       <button type="button" disabled={!guestList} onClick={() => copyReport(guestList)}
@@ -48,10 +48,12 @@ function NightlyRooms({ nights, selected, guestList }: { guestList: string; nigh
         <Copy size={15} /><span aria-live="polite">{copy?.text === guestList && !copy.manual ? '名单已复制' : '复制入住名单'}</span>
       </button>
     </div>
+    {report && <div className="whitespace-pre-line rounded-lg bg-[#faf8f7] px-3 py-2 text-sm leading-6 tabular-nums">{summary}</div>}
     {copy?.manual && (copy.text === report || copy.text === guestList) && <label className="grid gap-1 text-xs">
       请手动复制以下{copy.text === report ? '用房统计' : '入住名单'}
       <textarea readOnly rows={5} value={copy.text} onFocus={event => event.target.select()} className="w-full border" />
     </label>}
+    <h4 className="pt-1 font-semibold">每晚用房</h4>
     <div className="max-h-48 overflow-auto">
     <table aria-label="每晚用房" className="w-full text-center tabular-nums text-xs sm:text-sm">
       <thead className="sticky top-0 bg-[#f8f6f5] text-[#746870]">
@@ -159,7 +161,7 @@ export default function AccommodationPage() {
 
   const nightStats = useMemo(() => dateFilter === ALL ? null : accommodationNight(rooms, guests, dateFilter), [dateFilter, rooms, guests])
 
-  const guestList = useMemo(() => hotelGuestList(rooms, guests, stayDates), [rooms, guests, stayDates])
+  const reports = useMemo(() => hotelReports(rooms, guests, stayDates), [rooms, guests, stayDates])
   const billing = useMemo(() => accommodationBilling(rooms, guests, stayDates, twinGiftDate), [rooms, guests, stayDates, twinGiftDate])
   const handleExport = () => openExport ? openExport('rooms') : exportRoomsToExcel(rooms, guests, stayDates)
 
@@ -185,7 +187,7 @@ export default function AccommodationPage() {
         <div className="planner-stay-heading flex items-center justify-between mb-4 flex-wrap gap-3">
           <div>
             <h2 className="text-lg font-semibold text-gray-800">住宿安排</h2>
-            <p className="text-sm text-gray-400 mt-0.5">{fusion ? '根据宾客安排房间，分别选择住宿时间，按晚汇总酒店用房。' : '为宾客安排房间，按个人住宿晚次统计用房；请先在名单中确认住宿需求'}</p>
+            <p className="text-sm text-gray-400 mt-0.5">{fusion ? '根据宾客安排房间，分别选择住宿时间，按连住和单晚汇总酒店用房。' : '为宾客安排房间，按个人住宿晚次统计用房；请先在名单中确认住宿需求'}</p>
           </div>
           <div className="planner-stay-actions flex flex-wrap items-center gap-2">
             {fusion && <select aria-label="添加房间" disabled={creatingRoom} value="" onChange={e => { if (e.target.value) void createRoom(e.target.value as Room['type']) }} className="md:hidden">
@@ -299,7 +301,7 @@ export default function AccommodationPage() {
         )}
 
         {fusion && setTwinGift && <section aria-label="酒店间夜" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-white p-3 text-sm">
-          {billing.nights.length > 0 && <NightlyRooms guestList={guestList} nights={billing.nights} selected={dateFilter} />}
+          {billing.nights.length > 0 && <HotelRooms {...reports} nights={billing.nights} selected={dateFilter} />}
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             <span>实订 <strong>{billing.actual}</strong> 间夜</span>
             <span>赠送标间 <strong>{billing.gifted}</strong> 间夜</span>
